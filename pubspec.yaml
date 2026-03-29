@@ -1,0 +1,44 @@
+name: kalkulator
+description: "Wergeland bryggekalkulator"
+publish_to: 'none'
+version: 1.0.0+2
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  provider: ^6.1.2
+  shared_preferences: ^2.3.4
+  mqtt_client: ^10.4.0
+  flutter_local_notifications: ^18.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.3
+  flutter_native_splash: ^2.4.6
+
+flutter_native_splash:
+  color: "#ffffff"
+  image: assets/images/icon.png
+  android_12:
+    image: assets/images/icon.png
+    color: "#ffffff"
+    icon_background_color: "#ffffff"
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/icon.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/logo.jpg
+    - assets/images/icon.png

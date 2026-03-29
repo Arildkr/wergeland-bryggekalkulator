@@ -1,0 +1,1110 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:provider/provider.dart';
+import '../providers/mqtt_provider.dart';
+import '../theme.dart';
+import 'mqtt_settings_screen.dart';
+
+// ── Notifikasjoner ────────────────────────────────────────────────────────────
+
+final _notifications = FlutterLocalNotificationsPlugin();
+
+Future<void> initNotifications() async {
+  const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await _notifications.initialize(const InitializationSettings(android: android));
+  await _notifications
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+      ?.requestNotificationsPermission();
+}
+
+Future<void> _notify(String title, String body) async {
+  await _notifications.show(
+    DateTime.now().millisecond,
+    title,
+    body,
+    const NotificationDetails(
+      android: AndroidNotificationDetails(
+        'wergeland_timer',
+        'Bryggedag-timer',
+        channelDescription: 'Varsler fra Wergeland bryggekalkulator',
+        importance: Importance.high,
+        priority: Priority.high,
+        playSound: true,
+      ),
+    ),
+  );
+}
+
+// ── Modell ────────────────────────────────────────────────────────────────────
+
+enum _Phase { setup, boiling, boilDone, whirlpool, allDone }
+
+class TimerEvent {
+  final String id;
+  String name;
+  int atMinute; // minutter fra KOK-START (0 = ved første tilsetting)
+  bool fired;
+
+  TimerEvent({
+    required this.id,
+    required this.name,
+    required this.atMinute,
+    this.fired = false,
+  });
+
+  static List<TimerEvent> defaults(int totalMinutes) => [
+        TimerEvent(id: 'h60', name: 'Humle (60 min)', atMinute: 0),
+        TimerEvent(id: 'h15', name: 'Humle (15 min)', atMinute: totalMinutes - 15),
+        TimerEvent(id: 'h5', name: 'Humle (5 min)', atMinute: totalMinutes - 5),
+      ];
+}
+
+// ── Skjerm ────────────────────────────────────────────────────────────────────
+
+class TimerScreen extends StatefulWidget {
+  const TimerScreen({super.key});
+
+  @override
+  State<TimerScreen> createState() => _TimerScreenState();
+}
+
+class _TimerScreenState extends State<TimerScreen> {
+  // Kok
+  int _boilMinutes = 60;
+  int _elapsedSeconds = 0;
+  _Phase _phase = _Phase.setup;
+  Timer? _ticker;
+  List<TimerEvent> _events = [];
+  String _batchName = '';
+
+  // Whirlpool
+  int _wpMinutes = 20;
+  int _wpElapsedSeconds = 0;
+  Timer? _wpTicker;
+
+  @override
+  void initState() {
+    super.initState();
+    _events = TimerEvent.defaults(_boilMinutes);
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _wpTicker?.cancel();
+    super.dispose();
+  }
+
+  // ── Avledede verdier ───────────────────────────────────────────────────────
+
+  bool get _boilRunning => _phase == _Phase.boiling;
+  bool get _wpRunning => _phase == _Phase.whirlpool;
+
+  int get _boilRemainingSeconds =>
+      (_boilMinutes * 60 - _elapsedSeconds).clamp(0, _boilMinutes * 60);
+  int get _wpRemainingSeconds =>
+      (_wpMinutes * 60 - _wpElapsedSeconds).clamp(0, _wpMinutes * 60);
+
+  int get _elapsedMinutes => _elapsedSeconds ~/ 60;
+
+  double get _boilProgress =>
+      _boilMinutes > 0 ? _elapsedSeconds / (_boilMinutes * 60) : 0.0;
+  double get _wpProgress =>
+      _wpMinutes > 0 ? _wpElapsedSeconds / (_wpMinutes * 60) : 0.0;
+
+  // ── Kok-logikk ─────────────────────────────────────────────────────────────
+
+  void _startBoil() {
+    setState(() => _phase = _Phase.boiling);
+    context.read<MqttProvider>().publishEvent(
+      event: 'start',
+      name: 'Koking startet ($_boilMinutes min)',
+      batchName: _batchName.isEmpty ? null : _batchName,
+      extra: {'total_minutter': _boilMinutes},
+    );
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _elapsedSeconds++;
+        _checkEvents();
+        if (_elapsedSeconds >= _boilMinutes * 60) _onBoilDone();
+      });
+    });
+  }
+
+  void _pauseBoil() {
+    _ticker?.cancel();
+    setState(() => _phase = _Phase.boilDone); // treated as paused on boilDone
+    // Use a simpler pause: re-use boilDone phase as "paused mid-boil" is unusual;
+    // instead just stop ticker and keep phase boiling but not running:
+  }
+
+  void _pauseResume() {
+    if (_boilRunning) {
+      _ticker?.cancel();
+      // Keep phase as boiling but not ticking — signal via flag
+      setState(() => _phase = _Phase.boiling); // still boiling, just paused
+      _ticker?.cancel();
+      _ticker = null;
+    } else if (_phase == _Phase.boiling) {
+      _startBoilTick();
+    }
+  }
+
+  void _startBoilTick() {
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _elapsedSeconds++;
+        _checkEvents();
+        if (_elapsedSeconds >= _boilMinutes * 60) _onBoilDone();
+      });
+    });
+  }
+
+  void _onBoilDone() {
+    _ticker?.cancel();
+    setState(() => _phase = _Phase.boilDone);
+    HapticFeedback.vibrate();
+    _notify('Bryggekalkulator', 'Koking ferdig! Klar for whirlpool 🌀');
+    context.read<MqttProvider>().publishEvent(
+      event: 'ferdig',
+      name: 'Koking ferdig',
+      batchName: _batchName.isEmpty ? null : _batchName,
+    );
+  }
+
+  void _checkEvents() {
+    for (final e in _events) {
+      if (!e.fired && _elapsedMinutes >= e.atMinute) {
+        e.fired = true;
+        _fireBoilEvent(e);
+      }
+    }
+  }
+
+  void _fireBoilEvent(TimerEvent e) {
+    HapticFeedback.vibrate();
+    _notify('Bryggekalkulator', e.name);
+    context.read<MqttProvider>().publishEvent(
+      event: 'hendelse',
+      name: e.name,
+      batchName: _batchName.isEmpty ? null : _batchName,
+      extra: {'minutter_igjen': (_boilMinutes - e.atMinute).clamp(0, _boilMinutes)},
+    );
+  }
+
+  void _resetBoil() {
+    _ticker?.cancel();
+    _wpTicker?.cancel();
+    setState(() {
+      _elapsedSeconds = 0;
+      _wpElapsedSeconds = 0;
+      _phase = _Phase.setup;
+      _events = TimerEvent.defaults(_boilMinutes);
+    });
+  }
+
+  // ── Whirlpool-logikk ───────────────────────────────────────────────────────
+
+  void _startWhirlpool() {
+    setState(() {
+      _phase = _Phase.whirlpool;
+      _wpElapsedSeconds = 0;
+    });
+    HapticFeedback.mediumImpact();
+    _notify('Bryggekalkulator', 'Whirlpool startet ($_wpMinutes min) 🌀');
+    context.read<MqttProvider>().publishEvent(
+      event: 'whirlpool_start',
+      name: 'Whirlpool startet ($_wpMinutes min)',
+      batchName: _batchName.isEmpty ? null : _batchName,
+    );
+    _wpTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _wpElapsedSeconds++;
+        if (_wpElapsedSeconds >= _wpMinutes * 60) _onWpDone();
+      });
+    });
+  }
+
+  void _onWpDone() {
+    _wpTicker?.cancel();
+    setState(() => _phase = _Phase.allDone);
+    HapticFeedback.vibrate();
+    _notify('Bryggekalkulator', 'Whirlpool ferdig! Tid for kjøling 🍺');
+    context.read<MqttProvider>().publishEvent(
+      event: 'whirlpool_ferdig',
+      name: 'Whirlpool ferdig',
+      batchName: _batchName.isEmpty ? null : _batchName,
+    );
+  }
+
+  // ── Tidsendring via tap ────────────────────────────────────────────────────
+
+  void _showBoilTimePicker() {
+    if (_phase != _Phase.setup) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _BoilTimeSheet(
+        current: _boilMinutes,
+        onSelected: (v) {
+          setState(() {
+            _boilMinutes = v;
+            _events = TimerEvent.defaults(_boilMinutes);
+          });
+        },
+      ),
+    );
+  }
+
+  void _showWpTimePicker() {
+    if (_phase != _Phase.boilDone) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _WpTimeSheet(
+        current: _wpMinutes,
+        onSelected: (v) => setState(() => _wpMinutes = v),
+      ),
+    );
+  }
+
+  // ── Hendelse-dialogs ───────────────────────────────────────────────────────
+
+  void _addEvent() async {
+    final nameCtrl = TextEditingController();
+    int atMinute = _boilMinutes ~/ 2;
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          backgroundColor: AppTheme.surface,
+          title: const Text('Legg til tilsetning',
+              style: TextStyle(color: Colors.white)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Navn (f.eks. "Citra 10 min")',
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Minutter igjen av kok:',
+                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                  Text('${_boilMinutes - atMinute} min',
+                      style: const TextStyle(
+                          color: AppTheme.amber, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              Slider(
+                value: atMinute.toDouble(),
+                min: 0,
+                max: (_boilMinutes - 1).toDouble(),
+                divisions: _boilMinutes - 1,
+                activeColor: AppTheme.amber,
+                inactiveColor: AppTheme.surfaceVariant,
+                onChanged: (v) => setS(() => atMinute = v.round()),
+              ),
+              Text(
+                'Tilsettes ved ${_boilMinutes - atMinute} min igjen',
+                style: const TextStyle(color: Colors.white30, fontSize: 11),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Avbryt', style: TextStyle(color: Colors.white54)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Legg til'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result == true && nameCtrl.text.trim().isNotEmpty) {
+      setState(() {
+        _events.add(TimerEvent(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          name: nameCtrl.text.trim(),
+          atMinute: atMinute,
+          fired: _elapsedMinutes >= atMinute,
+        ));
+        _events.sort((a, b) => a.atMinute.compareTo(b.atMinute));
+      });
+    }
+  }
+
+  // ── Build ──────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final mqtt = context.watch<MqttProvider>();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Bryggedag-timer'),
+        automaticallyImplyLeading: false,
+        actions: [
+          if (_phase != _Phase.setup && _phase != _Phase.allDone)
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 20),
+              onPressed: _resetBoil,
+              tooltip: 'Start på nytt',
+            ),
+          GestureDetector(
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const MqttSettingsScreen())),
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16, left: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    mqtt.isConnected ? Icons.wifi : Icons.wifi_off_outlined,
+                    size: 18,
+                    color: mqtt.isConnected
+                        ? const Color(0xFF81C784)
+                        : (mqtt.enabled ? Colors.orange : Colors.white24),
+                  ),
+                  const SizedBox(width: 4),
+                  Text('HA',
+                      style: TextStyle(
+                        color: mqtt.isConnected
+                            ? const Color(0xFF81C784)
+                            : Colors.white24,
+                        fontSize: 12,
+                      )),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Batch-navn (bare i setup)
+            if (_phase == _Phase.setup) ...[
+              TextField(
+                onChanged: (v) => _batchName = v,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Batch-navn (valgfritt)',
+                  prefixIcon: Icon(Icons.sports_bar_outlined,
+                      color: Colors.white30, size: 18),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+
+            // ── KOK-FASE ──────────────────────────────────────────────────
+            if (_phase != _Phase.whirlpool && _phase != _Phase.allDone) ...[
+              _RingSection(
+                label: _phase == _Phase.boilDone ? 'KOK FERDIG' : 'KOK',
+                remaining: _boilRemainingSeconds,
+                total: _boilMinutes * 60,
+                progress: _boilProgress.clamp(0.0, 1.0),
+                color: _phase == _Phase.boilDone
+                    ? const Color(0xFF81C784)
+                    : AppTheme.amber,
+                done: _phase == _Phase.boilDone,
+                doneLabel: 'KOK\nFERDIG',
+                tapLabel: _phase == _Phase.setup ? 'Trykk for å endre tid' : null,
+                onTap: _showBoilTimePicker,
+                elapsed: _elapsedSeconds,
+                totalMinutes: _boilMinutes,
+              ),
+              const SizedBox(height: 20),
+
+              // Start/Pause-knapp (kun under kok)
+              if (_phase == _Phase.setup || _phase == _Phase.boiling)
+                _BoilControls(
+                  phase: _phase,
+                  tickerActive: _ticker != null,
+                  onStart: _startBoil,
+                  onPause: () {
+                    _ticker?.cancel();
+                    _ticker = null;
+                    setState(() {});
+                  },
+                  onResume: () {
+                    _startBoilTick();
+                    setState(() {});
+                  },
+                ),
+
+              // Hendelsesliste (under kok og setup)
+              if (_phase == _Phase.setup || _phase == _Phase.boiling) ...[
+                const SizedBox(height: 20),
+                _EventList(
+                  events: _events,
+                  totalMinutes: _boilMinutes,
+                  elapsedMinutes: _elapsedMinutes,
+                  canEdit: _phase == _Phase.setup,
+                  onAdd: _addEvent,
+                  onDelete: (id) =>
+                      setState(() => _events.removeWhere((e) => e.id == id)),
+                  onRename: (id, name) => setState(() {
+                    _events.firstWhere((e) => e.id == id).name = name;
+                  }),
+                ),
+              ],
+
+              // Whirlpool-seksjon etter kok
+              if (_phase == _Phase.boilDone) ...[
+                const SizedBox(height: 24),
+                _WhirlpoolSetup(
+                  wpMinutes: _wpMinutes,
+                  onTapTime: _showWpTimePicker,
+                  onStart: _startWhirlpool,
+                ),
+              ],
+            ],
+
+            // ── WHIRLPOOL-FASE ────────────────────────────────────────────
+            if (_phase == _Phase.whirlpool || _phase == _Phase.allDone) ...[
+              _RingSection(
+                label: 'WHIRLPOOL',
+                remaining: _wpRemainingSeconds,
+                total: _wpMinutes * 60,
+                progress: _wpProgress.clamp(0.0, 1.0),
+                color: const Color(0xFF4FC3F7),
+                done: _phase == _Phase.allDone,
+                doneLabel: 'FERDIG\n🍺',
+                elapsed: _wpElapsedSeconds,
+                totalMinutes: _wpMinutes,
+              ),
+              if (_phase == _Phase.allDone) ...[
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Column(
+                    children: [
+                      Icon(Icons.check_circle_outline,
+                          color: Color(0xFF81C784), size: 36),
+                      SizedBox(height: 10),
+                      Text('Whirlpool ferdig!',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold)),
+                      SizedBox(height: 4),
+                      Text('Klar for kjøling og gjær.',
+                          style: TextStyle(
+                              color: Colors.white38, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Start ny bryggedag'),
+                  onPressed: _resetBoil,
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Ring-seksjon ──────────────────────────────────────────────────────────────
+
+class _RingSection extends StatelessWidget {
+  final String label;
+  final int remaining;
+  final int total;
+  final double progress;
+  final Color color;
+  final bool done;
+  final String doneLabel;
+  final String? tapLabel;
+  final VoidCallback? onTap;
+  final int elapsed;
+  final int totalMinutes;
+
+  const _RingSection({
+    required this.label,
+    required this.remaining,
+    required this.total,
+    required this.progress,
+    required this.color,
+    required this.done,
+    required this.doneLabel,
+    this.tapLabel,
+    this.onTap,
+    required this.elapsed,
+    required this.totalMinutes,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mins = remaining ~/ 60;
+    final secs = remaining % 60;
+    final elapsedMin = elapsed ~/ 60;
+
+    return Column(
+      children: [
+        Text(label,
+            style: const TextStyle(
+                color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+        const SizedBox(height: 12),
+        GestureDetector(
+          onTap: onTap,
+          child: Center(
+            child: SizedBox(
+              width: 220,
+              height: 220,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox.expand(
+                    child: CircularProgressIndicator(
+                      value: progress,
+                      strokeWidth: 10,
+                      backgroundColor: AppTheme.surfaceVariant,
+                      color: color,
+                      strokeCap: StrokeCap.round,
+                    ),
+                  ),
+                  if (done)
+                    Text(doneLabel,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: color,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            height: 1.3))
+                  else
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 48,
+                              fontWeight: FontWeight.bold,
+                              height: 1),
+                        ),
+                        const SizedBox(height: 4),
+                        Text('igjen',
+                            style: TextStyle(
+                                color: color.withValues(alpha: 0.7),
+                                fontSize: 13)),
+                        const SizedBox(height: 6),
+                        Text('$elapsedMin / $totalMinutes min',
+                            style: const TextStyle(
+                                color: Colors.white24, fontSize: 11)),
+                        if (tapLabel != null) ...[
+                          const SizedBox(height: 4),
+                          Text(tapLabel!,
+                              style: const TextStyle(
+                                  color: Colors.white24, fontSize: 10)),
+                        ],
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Kok-kontroller ────────────────────────────────────────────────────────────
+
+class _BoilControls extends StatelessWidget {
+  final _Phase phase;
+  final bool tickerActive;
+  final VoidCallback onStart;
+  final VoidCallback onPause;
+  final VoidCallback onResume;
+
+  const _BoilControls({
+    required this.phase,
+    required this.tickerActive,
+    required this.onStart,
+    required this.onPause,
+    required this.onResume,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (phase == _Phase.setup) {
+      return ElevatedButton.icon(
+        onPressed: onStart,
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: const Text('Start koking'),
+        style: ElevatedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+      );
+    }
+    // Boiling
+    if (tickerActive) {
+      return ElevatedButton.icon(
+        onPressed: onPause,
+        icon: const Icon(Icons.pause_rounded),
+        label: const Text('Pause'),
+        style: ElevatedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          backgroundColor: AppTheme.surfaceVariant,
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+      );
+    }
+    return ElevatedButton.icon(
+      onPressed: onResume,
+      icon: const Icon(Icons.play_arrow_rounded),
+      label: const Text('Fortsett koking'),
+      style: ElevatedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+}
+
+// ── Koketid-sheet ─────────────────────────────────────────────────────────────
+
+class _BoilTimeSheet extends StatelessWidget {
+  final int current;
+  final ValueChanged<int> onSelected;
+
+  const _BoilTimeSheet({required this.current, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    final options = [30, 45, 60, 75, 90];
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('KOKETID',
+              style: TextStyle(
+                  color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+          const SizedBox(height: 16),
+          Row(
+            children: options.map((m) {
+              final sel = current == m;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    onSelected(m);
+                    Navigator.pop(context);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    decoration: BoxDecoration(
+                      color: sel ? AppTheme.amber : AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: Column(
+                      children: [
+                        Text('$m',
+                            style: TextStyle(
+                                color: sel ? Colors.black87 : Colors.white60,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 18)),
+                        Text('min',
+                            style: TextStyle(
+                                color: sel ? Colors.black54 : Colors.white30,
+                                fontSize: 11)),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Whirlpool-oppsett ─────────────────────────────────────────────────────────
+
+class _WhirlpoolSetup extends StatelessWidget {
+  final int wpMinutes;
+  final VoidCallback onTapTime;
+  final VoidCallback onStart;
+
+  const _WhirlpoolSetup({
+    required this.wpMinutes,
+    required this.onTapTime,
+    required this.onStart,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+            color: const Color(0xFF4FC3F7).withValues(alpha: 0.3), width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.water, color: Color(0xFF4FC3F7), size: 18),
+              SizedBox(width: 8),
+              Text('WHIRLPOOL',
+                  style: TextStyle(
+                      color: Color(0xFF4FC3F7),
+                      fontSize: 12,
+                      letterSpacing: 1.5,
+                      fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Start whirlpool når vørteren har kjølt ned til riktig temperatur.',
+            style: TextStyle(color: Colors.white54, fontSize: 13, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          GestureDetector(
+            onTap: onTapTime,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Varighet',
+                      style: TextStyle(color: Colors.white54, fontSize: 14)),
+                  Row(
+                    children: [
+                      Text('$wpMinutes min',
+                          style: const TextStyle(
+                              color: Color(0xFF4FC3F7),
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.expand_more,
+                          color: Colors.white30, size: 16),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: onStart,
+            icon: const Icon(Icons.water),
+            label: const Text('Start whirlpool'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF4FC3F7),
+              foregroundColor: Colors.black87,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              textStyle:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Whirlpool-tidsvelger sheet ────────────────────────────────────────────────
+
+class _WpTimeSheet extends StatelessWidget {
+  final int current;
+  final ValueChanged<int> onSelected;
+
+  const _WpTimeSheet({required this.current, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    final options = [10, 15, 20, 25, 30];
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('WHIRLPOOL-VARIGHET',
+              style: TextStyle(
+                  color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+          const SizedBox(height: 16),
+          Row(
+            children: options.map((m) {
+              final sel = current == m;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    onSelected(m);
+                    Navigator.pop(context);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    decoration: BoxDecoration(
+                      color: sel
+                          ? const Color(0xFF4FC3F7)
+                          : AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: Column(
+                      children: [
+                        Text('$m',
+                            style: TextStyle(
+                                color: sel ? Colors.black87 : Colors.white60,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 18)),
+                        Text('min',
+                            style: TextStyle(
+                                color: sel ? Colors.black54 : Colors.white30,
+                                fontSize: 11)),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Hendelsesliste ────────────────────────────────────────────────────────────
+
+class _EventList extends StatelessWidget {
+  final List<TimerEvent> events;
+  final int totalMinutes;
+  final int elapsedMinutes;
+  final bool canEdit;
+  final VoidCallback onAdd;
+  final ValueChanged<String> onDelete;
+  final void Function(String id, String newName) onRename;
+
+  const _EventList({
+    required this.events,
+    required this.totalMinutes,
+    required this.elapsedMinutes,
+    required this.canEdit,
+    required this.onAdd,
+    required this.onDelete,
+    required this.onRename,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('TILSETNINGER',
+                  style: TextStyle(
+                      color: Colors.white38, fontSize: 11, letterSpacing: 1.2)),
+              if (canEdit)
+                GestureDetector(
+                  onTap: onAdd,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.amber.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.add, color: AppTheme.amber, size: 14),
+                        SizedBox(width: 4),
+                        Text('Legg til',
+                            style: TextStyle(
+                                color: AppTheme.amber, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...events.map((e) => _EventRow(
+                event: e,
+                totalMinutes: totalMinutes,
+                canEdit: canEdit,
+                onDelete: canEdit ? () => onDelete(e.id) : null,
+                onRename: (name) => onRename(e.id, name),
+              )),
+          if (events.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('Ingen tilsetninger lagt til',
+                  style: TextStyle(color: Colors.white24, fontSize: 13)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EventRow extends StatelessWidget {
+  final TimerEvent event;
+  final int totalMinutes;
+  final bool canEdit;
+  final VoidCallback? onDelete;
+  final ValueChanged<String> onRename;
+
+  const _EventRow({
+    required this.event,
+    required this.totalMinutes,
+    required this.canEdit,
+    required this.onDelete,
+    required this.onRename,
+  });
+
+  void _rename(BuildContext context) {
+    if (!canEdit && event.fired) return;
+    final ctrl = TextEditingController(text: event.name);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Endre navn',
+            style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+          onSubmitted: (v) {
+            if (v.trim().isNotEmpty) onRename(v.trim());
+            Navigator.pop(ctx);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child:
+                const Text('Avbryt', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (ctrl.text.trim().isNotEmpty) onRename(ctrl.text.trim());
+              Navigator.pop(ctx);
+            },
+            child: const Text('Lagre'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final minsRemaining = totalMinutes - event.atMinute;
+    final isPast = event.fired;
+
+    return GestureDetector(
+      onTap: () => _rename(context),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              margin: const EdgeInsets.only(right: 12),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isPast ? const Color(0xFF81C784) : Colors.white24,
+              ),
+            ),
+            Expanded(
+              child: Text(
+                event.name,
+                style: TextStyle(
+                  color: isPast ? Colors.white38 : Colors.white,
+                  fontSize: 14,
+                  decoration: isPast ? TextDecoration.lineThrough : null,
+                ),
+              ),
+            ),
+            Text(
+              minsRemaining == 0 ? 'Ved kokestart' : '$minsRemaining min igjen',
+              style: TextStyle(
+                  color: isPast ? Colors.white24 : Colors.white38,
+                  fontSize: 12),
+            ),
+            if (onDelete != null) ...[
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: onDelete,
+                child:
+                    const Icon(Icons.close, color: Colors.white24, size: 16),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

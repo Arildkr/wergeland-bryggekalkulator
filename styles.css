@@ -1,0 +1,193 @@
+/* Global styles */
+body {
+  font-family: 'Arial', sans-serif;
+  background: linear-gradient(135deg, #f5f7fa, #c3cfe2);
+  margin: 0;
+  padding: 1rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+}
+
+.container {
+  background: white;
+  padding: 1rem;
+  border-radius: 15px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+  max-width: 800px;
+  width: 100%;
+  text-align: center;
+}
+
+/* Logo */
+.logo {
+  width: 100px; /* Mindre størrelse for mobil */
+  height: auto;
+  margin-bottom: 1rem;
+}
+
+/* Overskrift */
+h1 {
+  font-size: 1.5rem; /* Mindre fontstørrelse for mobil */
+  color: #333;
+  margin-bottom: 1rem;
+}
+
+/* Kalkulatorboks */
+.calculator {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #e0e0e0;
+  border-radius: 10px;
+  background: #f9f9f9;
+  position: relative;
+  display: flex;
+  flex-direction: column; /* Kolonne-layout for mobil */
+  align-items: center;
+  gap: 1rem;
+}
+
+.calculator:not(:last-child)::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: #e0e0e0;
+  position: absolute;
+  bottom: -0.75rem;
+  left: 0;
+}
+
+.calculator h2 {
+  font-size: 1.2rem; /* Mindre fontstørrelse for mobil */
+  color: #333;
+  margin-bottom: 0.75rem;
+}
+
+.calculator img {
+  width: 60px; /* Mindre størrelse for mobil */
+  height: auto;
+  border-radius: 10px;
+}
+
+/* Tallinje for ABV-kalkulator */
+.number-input {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+
+.digit-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0 0.25rem;
+}
+
+.digit-group button {
+  background: #007bff;
+  color: white;
+  border: none;
+  border-radius: 5px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.3s ease;
+}
+
+.digit-group button:hover {
+  background: #0056b3;
+}
+
+.digit-group span {
+  margin: 0.25rem 0;
+  font-size: 1rem;
+  color: #333;
+}
+
+/* Input-felter */
+.input-group {
+  margin: 0.75rem 0;
+}
+
+.input-group label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.9rem;
+  color: #555;
+}
+
+.input-group input,
+.input-group select {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  font-size: 0.9rem;
+}
+
+/* Knapper */
+.calculate-button {
+  background: #28a745;
+  color: white;
+  border: none;
+  border-radius: 5px;
+  padding: 0.5rem 1rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.3s ease;
+  margin-top: 0.75rem;
+}
+
+.calculate-button:hover {
+  background: #218838;
+}
+
+/* Resultatboks */
+.result {
+  margin-top: 1rem;
+  font-size: 1rem;
+  font-weight: bold;
+  color: #333;
+  padding: 0.75rem;
+  background: #e9ecef;
+  border-radius: 5px;
+}
+
+/* Media queries for små skjermer */
+@media (max-width: 600px) {
+  .container {
+    padding: 0.5rem;
+  }
+
+  .calculator {
+    gap: 0.5rem;
+  }
+
+  .digit-group button {
+    padding: 0.4rem 0.6rem;
+    font-size: 0.8rem;
+  }
+
+  .digit-group span {
+    font-size: 0.9rem;
+  }
+
+  .input-group input,
+  .input-group select {
+    padding: 0.4rem;
+    font-size: 0.8rem;
+  }
+
+  .calculate-button {
+    padding: 0.4rem 0.8rem;
+    font-size: 0.8rem;
+  }
+
+  .result {
+    font-size: 0.9rem;
+    padding: 0.5rem;
+  }
+}

@@ -1,0 +1,150 @@
+import 'package:flutter/material.dart';
+import '../theme.dart';
+import '../widgets/calc_card.dart';
+import 'abv_screen.dart';
+import 'water_screen.dart';
+import 'sugar_screen.dart';
+import 'spirit_screen.dart';
+import 'emergency_screen.dart';
+import 'converter_screen.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            expandedHeight: 170,
+            floating: false,
+            pinned: true,
+            backgroundColor: AppTheme.background,
+            flexibleSpace: FlexibleSpaceBar(
+              background: SafeArea(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.asset(
+                        'assets/images/logo.jpg',
+                        height: 85,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => Container(
+                          height: 85,
+                          width: 85,
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceVariant,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.sports_bar,
+                              size: 48, color: AppTheme.amber),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Wergeland bryggekalkulator',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _Section('BRYGGING'),
+                CalcCard(
+                  title: 'ABV kalkulator',
+                  subtitle:
+                      'Alkoholprosent fra OG og FG — med refraktometer-støtte',
+                  icon: Icons.percent,
+                  iconColor: AppTheme.amber,
+                  onTap: () => _push(context, const AbvScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'Meskevann & skyllevann',
+                  subtitle: 'Beregn vannmengder til bryggingen',
+                  icon: Icons.water_drop_outlined,
+                  iconColor: Color(0xFF4FC3F7),
+                  onTap: () => _push(context, const WaterScreen()),
+                ),
+                _Section('TILSETNINGER'),
+                CalcCard(
+                  title: 'ABV fra sukker',
+                  subtitle: 'Alkoholøkning ved tilsatt sukker eller DME',
+                  icon: Icons.science_outlined,
+                  iconColor: Color(0xFFFFB74D),
+                  onTap: () => _push(context, const SugarScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'ABV fra sprit',
+                  subtitle: 'Alkoholøkning ved tilsatt sprit',
+                  icon: Icons.local_bar_outlined,
+                  iconColor: Color(0xFFCE93D8),
+                  onTap: () => _push(context, const SpiritScreen()),
+                ),
+                _Section('NØDHJELP'),
+                CalcCard(
+                  title: 'Nødhjelp-kalkulatorer',
+                  subtitle:
+                      'Vørter-justering · Strike water · Hydrometer-temp',
+                  icon: Icons.bolt,
+                  iconColor: Color(0xFFFF8A65),
+                  onTap: () => _push(context, const EmergencyScreen()),
+                ),
+                _Section('VERKTØY'),
+                CalcCard(
+                  title: 'Enhetskonverterer',
+                  subtitle: 'Volum · Vekt · Temperatur — Metric ↔ Imperial',
+                  icon: Icons.swap_horiz,
+                  iconColor: Color(0xFF81C784),
+                  onTap: () => _push(context, const ConverterScreen()),
+                ),
+              ]),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _push(BuildContext context, Widget screen) {
+    Navigator.push(
+        context, MaterialPageRoute(builder: (_) => screen));
+  }
+}
+
+class _Section extends StatelessWidget {
+  final String title;
+
+  const _Section(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 22, bottom: 10),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: Colors.white38,
+          fontSize: 11,
+          letterSpacing: 1.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}

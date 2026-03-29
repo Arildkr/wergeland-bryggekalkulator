@@ -1,0 +1,179 @@
+/// Konverterer specific gravity (SG) til Plato
+double sgToPlato(double sg) {
+  return 135.997 * sg * sg * sg -
+      630.272 * sg * sg +
+      1111.14 * sg -
+      616.868;
+}
+
+/// Konverterer Plato til specific gravity (SG)
+double platoToSG(double plato) {
+  return 1 + (plato / (258.6 - (plato / 258.2 * 227.1)));
+}
+
+/// Beregner ABV fra OG og FG (SG-verdier).
+/// Bruker Hall/Daniels nøyaktig formel.
+double calculateABV(double ogSG, double fgSG) {
+  if (ogSG <= fgSG || ogSG <= 1.0) return 0.0;
+  return ((76.08 * (ogSG - fgSG)) / (1.775 - ogSG)) * (fgSG / 0.794);
+}
+
+/// Tilsynelatende gjæringsgrad (apparent attenuation) i prosent
+double apparentAttenuation(double ogSG, double fgSG) {
+  if (ogSG <= 1.0 || ogSG <= fgSG) return 0.0;
+  return ((ogSG - fgSG) / (ogSG - 1.0)) * 100;
+}
+
+/// Reell gjæringsgrad (real attenuation) i prosent
+double realAttenuation(double ogSG, double fgSG) {
+  final ogPlato = sgToPlato(ogSG);
+  final fgPlato = sgToPlato(fgSG);
+  if (ogPlato <= 0) return 0.0;
+  final realExtract = 0.1808 * ogPlato + 0.8192 * fgPlato;
+  return ((ogPlato - realExtract) / ogPlato) * 100;
+}
+
+/// Kalorier per 100 ml (tilnærmet)
+double caloriesPer100ml(double ogSG, double fgSG) {
+  final abv = calculateABV(ogSG, fgSG);
+  final fgPlato = sgToPlato(fgSG);
+  final alcoholCal = abv * 10 * 0.789 * 7.1;
+  final extractCal = fgPlato * 10 * 4.1;
+  return (alcoholCal + extractCal) / 10;
+}
+
+/// ABV-økning ved tilsatt sukker
+double abvFromSugar({
+  required String sugarType,
+  required double batchLiters,
+  required double sugarGrams,
+}) {
+  if (batchLiters <= 0 || sugarGrams <= 0) return 0.0;
+  final yieldFactor = sugarType == 'dextrose' ? 0.51 : 0.46;
+  final ethanolMl = sugarGrams * yieldFactor;
+  return (ethanolMl / (batchLiters * 1000)) * 100;
+}
+
+/// ABV-økning ved tilsatt sprit
+double abvFromSpirit({
+  required double spiritLiters,
+  required double spiritAbvPercent,
+  required double batchLiters,
+}) {
+  if (batchLiters <= 0 || spiritLiters <= 0) return 0.0;
+  return (spiritLiters * spiritAbvPercent) / batchLiters;
+}
+
+/// Meskevann i liter
+double mashWater(double maltKg, {double ratio = 2.5}) {
+  return maltKg * ratio;
+}
+
+/// Skyllevann i liter
+double spargeWater(
+  double batchLiters,
+  double maltKg, {
+  double ratio = 2.5,
+  double absorptionPerKg = 1.0,
+}) {
+  final mash = mashWater(maltKg, ratio: ratio);
+  final absorption = maltKg * absorptionPerKg;
+  final sparge = batchLiters - mash + absorption;
+  return sparge < 0 ? 0.0 : sparge;
+}
+
+/// Totalt vannbehov i liter
+double totalWater(
+  double batchLiters,
+  double maltKg, {
+  double ratio = 2.5,
+  double absorptionPerKg = 1.0,
+}) {
+  return mashWater(maltKg, ratio: ratio) +
+      spargeWater(batchLiters, maltKg,
+          ratio: ratio, absorptionPerKg: absorptionPerKg);
+}
+
+// ─── Refraktometer ───────────────────────────────────────────────────────────
+
+/// Konverterer refraktometer-avlesning (Brix) til OG (SG).
+/// Brix ≈ Plato for praktiske formål.
+double brixToSG(double brix) => platoToSG(brix);
+
+/// Korrigerer refraktometer FG-avlesning (Brix) for alkohol.
+/// Bruker Sean Terrills formel — standard i hjemmebrygging.
+/// Krever OG i Brix og FG-avlesning i Brix.
+double refractometerFGtoSG(double ogBrix, double fgBrix) {
+  return 1.0000
+      - 0.0044993 * ogBrix
+      + 0.011774 * fgBrix
+      + 0.00027581 * ogBrix * ogBrix
+      - 0.0012717 * fgBrix * fgBrix
+      - 0.0000072800 * ogBrix * ogBrix * ogBrix
+      + 0.000063293 * fgBrix * fgBrix * fgBrix;
+}
+
+// ─── Hydrometer-temperaturkorreksjon ─────────────────────────────────────────
+
+/// Korrigerer hydrometer-avlesning for temperatur.
+/// Hydrometre er kalibrert for 20 °C.
+/// Returnerer korrigert SG.
+double hydrometerTempCorrection(double measuredSG, double tempC) {
+  // Standard ASBC korreksjonskurve (polynom)
+  final t = tempC;
+  final correction = 1.00130346
+      - 0.000134722124 * t
+      + 0.00000204052596 * t * t
+      - 0.00000000232820948 * t * t * t;
+  return measuredSG / correction;
+}
+
+// ─── Strike water ─────────────────────────────────────────────────────────────
+
+/// Beregner nødvendig strikevanntemperatur (°C).
+/// r = vann/malt-ratio (L/kg), T_mash = ønsket mesketemperatur,
+/// T_grain = kornets temperatur (romtemperatur).
+double strikeWaterTemp({
+  required double ratio,
+  required double targetMashTemp,
+  required double grainTemp,
+}) {
+  return (0.2 / ratio) * (targetMashTemp - grainTemp) + targetMashTemp;
+}
+
+// ─── Vørter-justering ─────────────────────────────────────────────────────────
+
+/// Beregner gram DME (spraymalt) som trengs for å nå mål-OG.
+/// Ignorerer volumendring fra DME (liten effekt).
+/// DME: ~383 gravity units per kg per liter.
+double dmeNeededGrams({
+  required double currentOG,
+  required double targetOG,
+  required double volumeLiters,
+}) {
+  if (targetOG <= currentOG) return 0.0;
+  final deficitGU = (targetOG - currentOG) * 1000 * volumeLiters;
+  return deficitGU / 0.383;
+}
+
+/// Beregner gram sukker (sukrose) som trengs for å nå mål-OG.
+double sugarNeededGrams({
+  required double currentOG,
+  required double targetOG,
+  required double volumeLiters,
+}) {
+  if (targetOG <= currentOG) return 0.0;
+  final deficitGU = (targetOG - currentOG) * 1000 * volumeLiters;
+  return deficitGU / 0.385;
+}
+
+// ─── Enhetskonvertering ───────────────────────────────────────────────────────
+
+double litersToGallons(double l) => l * 0.264172;
+double gallonsToLiters(double gal) => gal * 3.78541;
+double kgToLbs(double kg) => kg * 2.20462;
+double lbsToKg(double lbs) => lbs * 0.453592;
+double gramsToOz(double g) => g * 0.035274;
+double ozToGrams(double oz) => oz * 28.3495;
+double celsiusToFahrenheit(double c) => c * 9 / 5 + 32;
+double fahrenheitToCelsius(double f) => (f - 32) * 5 / 9;

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#007bff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icon-192x192.png">
+  <title>Ølbrygging Kalkulatorer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Logo -->
+    <img src="https://i.postimg.cc/1zf2fGnm/1.jpg" alt="Bryggelaget Logo" class="logo">
+
+    <h1>Ølbrygging Kalkulatorer</h1>
+
+    <!-- ABV Kalkulator -->
+    <div class="calculator">
+      <img src="https://i.postimg.cc/xCh2f00d/ade33e33-6c61-44fa-856a-5a5c58222061.webp" alt="ABV Kalkulator Bilde">
+      <div>
+        <h2>ABV Kalkulator</h2>
+        <p>Original Gravity (OG):</p>
+        <div class="number-input" id="og-input">
+          <!-- Siffer 1 (1) -->
+          <div class="digit-group">
+            <span>1</span>
+          </div>
+          <!-- Siffer 2 (.) -->
+          <div class="digit-group">
+            <span>.</span>
+          </div>
+          <!-- Siffer 3 (0) -->
+          <div class="digit-group">
+            <button onclick="adjustOGDigit(1, 1)">▲</button>
+            <span id="og-digit-2">0</span>
+            <button onclick="adjustOGDigit(1, -1)">▼</button>
+          </div>
+          <!-- Siffer 4 (5) -->
+          <div class="digit-group">
+            <button onclick="adjustOGDigit(2, 1)">▲</button>
+            <span id="og-digit-3">5</span>
+            <button onclick="adjustOGDigit(2, -1)">▼</button>
+          </div>
+          <!-- Siffer 5 (0) -->
+          <div class="digit-group">
+            <button onclick="adjustOGDigit(3, 1)">▲</button>
+            <span id="og-digit-4">0</span>
+            <button onclick="adjustOGDigit(3, -1)">▼</button>
+          </div>
+        </div>
+        <p>Final Gravity (FG):</p>
+        <div class="number-input" id="fg-input">
+          <!-- Siffer 1 (1) -->
+          <div class="digit-group">
+            <span>1</span>
+          </div>
+          <!-- Siffer 2 (.) -->
+          <div class="digit-group">
+            <span>.</span>
+          </div>
+          <!-- Siffer 3 (0) -->
+          <div class="digit-group">
+            <button onclick="adjustFGDigit(1, 1)">▲</button>
+            <span id="fg-digit-2">0</span>
+            <button onclick="adjustFGDigit(1, -1)">▼</button>
+          </div>
+          <!-- Siffer 4 (1) -->
+          <div class="digit-group">
+            <button onclick="adjustFGDigit(2, 1)">▲</button>
+            <span id="fg-digit-3">1</span>
+            <button onclick="adjustFGDigit(2, -1)">▼</button>
+          </div>
+          <!-- Siffer 5 (0) -->
+          <div class="digit-group">
+            <button onclick="adjustFGDigit(3, 1)">▲</button>
+            <span id="fg-digit-4">0</span>
+            <button onclick="adjustFGDigit(3, -1)">▼</button>
+          </div>
+        </div>
+        <button class="calculate-button" onclick="calculateABV()">Beregn ABV</button>
+        <div class="result" id="abv-result"></div>
+      </div>
+    </div>
+
+    <!-- ABV-økning ved tilsatt sukker -->
+    <div class="calculator">
+      <img src="https://i.postimg.cc/kXj2xSX6/ffc63b31-1e91-4302-bc82-9d1db867c1f6.webp" alt="Sukkertilsetting Bilde">
+      <div>
+        <h2>ABV-økning ved tilsatt sukker</h2>
+        <div class="input-group">
+          <label for="sugar-type">Sukkertype:</label>
+          <select id="sugar-type">
+            <option value="sucrose">Sukrose (vanlig sukker)</option>
+            <option value="dextrose">Dextrose (glukose)</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="batch-size">Batchstørrelse (liter):</label>
+          <input type="number" id="batch-size" placeholder="F.eks. 20">
+        </div>
+        <div class="input-group">
+          <label for="sugar-amount">Sukkermengde (gram):</label>
+          <input type="number" id="sugar-amount" placeholder="F.eks. 500">
+        </div>
+        <button class="calculate-button" onclick="calculateABVIncrease()">Beregn ABV-økning</button>
+        <div class="result" id="sugar-result"></div>
+      </div>
+    </div>
+
+    <!-- ABV-økning ved tilsatt sprit -->
+    <div class="calculator">
+      <img src="https://i.postimg.cc/Hn9dBwtG/dbe91869-7163-4b72-b297-d55f91107c72.webp" alt="Sprittilsetting Bilde">
+      <div>
+        <h2>ABV-økning ved tilsatt sprit</h2>
+        <div class="input-group">
+          <label for="spirit-amount">Mengde sprit (liter):</label>
+          <input type="number" id="spirit-amount" placeholder="F.eks. 1">
+        </div>
+        <div class="input-group">
+          <label for="spirit-abv">Alkoholprosent på spriten (%):</label>
+          <input type="number" id="spirit-abv" placeholder="F.eks. 40">
+        </div>
+        <div class="input-group">
+          <label for="batch-size-spirit">Batchvolum (liter):</label>
+          <input type="number" id="batch-size-spirit" placeholder="F.eks. 20">
+        </div>
+        <button class="calculate-button" onclick="calculateSpiritABV()">Beregn ABV-økning</button>
+        <div class="result" id="spirit-result"></div>
+      </div>
+    </div>
+
+    <!-- Meskevann og skyllevann Kalkulator -->
+    <div class="calculator">
+      <div>
+        <h2>Meskevann og skyllevann Kalkulator</h2>
+        <div class="input-group">
+          <label for="malt-amount">Maltmengde (kg):</label>
+          <input type="number" id="malt-amount" placeholder="F.eks. 5">
+        </div>
+        <div class="input-group">
+          <label for="batch-size-mash">Batchstørrelse (liter):</label>
+          <input type="number" id="batch-size-mash" placeholder="F.eks. 20">
+        </div>
+        <button class="calculate-button" onclick="calculateMashWater()">Beregn vannmengder</button>
+        <div class="result" id="mash-result"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
