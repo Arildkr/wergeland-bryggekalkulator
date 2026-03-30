@@ -1,3 +1,5 @@
+import 'dart:math';
+
 /// Konverterer specific gravity (SG) til Plato
 double sgToPlato(double sg) {
   return 135.997 * sg * sg * sg -
@@ -42,14 +44,17 @@ double caloriesPer100ml(double ogSG, double fgSG) {
   return (alcoholCal + extractCal) / 10;
 }
 
-/// ABV-økning ved tilsatt sukker
+/// ABV-økning ved tilsatt sukker.
+/// Yield = ml etanol per gram sukker, basert på Gay-Lussac og tetthet 0.789 g/ml.
+/// Sukrose (C12H22O11): 0.608 ml/g (51.1% masseutbytte / 0.789)
+/// Dextrose monohydrat (C6H12O6·H2O): 0.560 ml/g (lavere pga. 9% kristallvann)
 double abvFromSugar({
   required String sugarType,
   required double batchLiters,
   required double sugarGrams,
 }) {
   if (batchLiters <= 0 || sugarGrams <= 0) return 0.0;
-  final yieldFactor = sugarType == 'dextrose' ? 0.51 : 0.46;
+  final yieldFactor = sugarType == 'dextrose' ? 0.560 : 0.608;
   final ethanolMl = sugarGrams * yieldFactor;
   return (ethanolMl / (batchLiters * 1000)) * 100;
 }
@@ -69,16 +74,20 @@ double mashWater(double maltKg, {double ratio = 2.5}) {
   return maltKg * ratio;
 }
 
-/// Skyllevann i liter
+/// Skyllevann i liter.
+/// batchLiters = ønsket volum i gjæringstank (etter kok).
+/// evaporationLiters = fordampning under kok (typisk 2–5 L/time).
 double spargeWater(
   double batchLiters,
   double maltKg, {
   double ratio = 2.5,
   double absorptionPerKg = 1.0,
+  double evaporationLiters = 0.0,
 }) {
   final mash = mashWater(maltKg, ratio: ratio);
   final absorption = maltKg * absorptionPerKg;
-  final sparge = batchLiters - mash + absorption;
+  final preBoilTarget = batchLiters + evaporationLiters;
+  final sparge = preBoilTarget - mash + absorption;
   return sparge < 0 ? 0.0 : sparge;
 }
 
@@ -88,10 +97,13 @@ double totalWater(
   double maltKg, {
   double ratio = 2.5,
   double absorptionPerKg = 1.0,
+  double evaporationLiters = 0.0,
 }) {
   return mashWater(maltKg, ratio: ratio) +
       spargeWater(batchLiters, maltKg,
-          ratio: ratio, absorptionPerKg: absorptionPerKg);
+          ratio: ratio,
+          absorptionPerKg: absorptionPerKg,
+          evaporationLiters: evaporationLiters);
 }
 
 // ─── Refraktometer ───────────────────────────────────────────────────────────
@@ -165,6 +177,88 @@ double sugarNeededGrams({
   if (targetOG <= currentOG) return 0.0;
   final deficitGU = (targetOG - currentOG) * 1000 * volumeLiters;
   return deficitGU / 0.385;
+}
+
+// ─── IBU (Tinseth) ────────────────────────────────────────────────────────────
+
+/// Utnyttelsesgrad for humle etter Tinseth-formelen.
+/// wortSG = pre-boil SG, timeMins = tid i kok (minutter).
+double hopUtilization(double wortSG, double timeMins) {
+  final bigness = 1.65 * pow(0.000125, wortSG - 1);
+  final boilFactor = (1 - exp(-0.04 * timeMins)) / 4.15;
+  return bigness * boilFactor;
+}
+
+/// IBU-bidrag fra én humletilsetning.
+/// grams = humlevekt (g), aa = alfasyre (0–100), timeMins = tid i kok,
+/// wortSG = pre-boil SG, volumeLiters = kokvolumet.
+double ibuContribution({
+  required double grams,
+  required double aa,
+  required double timeMins,
+  required double wortSG,
+  required double volumeLiters,
+}) {
+  if (grams <= 0 || aa <= 0 || volumeLiters <= 0) return 0.0;
+  final u = hopUtilization(wortSG, timeMins);
+  return (aa / 100) * u * grams * 10 / volumeLiters;
+}
+
+// ─── Karbonering ─────────────────────────────────────────────────────────────
+
+/// Resterende CO2 fra gjæring basert på gjæringstemperatur.
+/// Returnerer CO2 i volumes. Bruker Fahrenheit-basert polynom.
+double residualCO2(double tempC) {
+  final f = tempC * 9 / 5 + 32;
+  return 3.0378 - 0.050062 * f + 0.00026555 * f * f;
+}
+
+/// Beregner nødvendig trykk (PSI) for likevektskarbonering (set & forget).
+/// tempC = kjøleskapstemperatur, volumes = ønsket CO2-mengde.
+double forcedCarbPSI(double tempC, double volumes) {
+  final f = tempC * 9 / 5 + 32;
+  return -16.6999
+      - 0.0101059 * f
+      + 0.00116512 * f * f
+      + 0.173354 * f * volumes
+      + 4.24267 * volumes
+      - 0.0684226 * volumes * volumes;
+}
+
+double forcedCarbBar(double tempC, double volumes) =>
+    forcedCarbPSI(tempC, volumes) * 0.0689476;
+
+/// Justert trykk (PSI) for kortere karboneringstid.
+/// Eksponentielt fall: minimalt ekstra trykk fra 10–14 dager,
+/// stiger bratt under 5 dager (burst-karbonering).
+double timedCarbPSI(double tempC, double volumes, int days) {
+  final eqPSI = forcedCarbPSI(tempC, volumes).clamp(0.0, 99.0);
+  // extra = 25 * e^(-0.45 * days): ≈0 PSI ved 10–14 dager, ~16 PSI ved 1 dag
+  final extra = 25.0 * exp(-0.45 * days);
+  return (eqPSI + extra).clamp(0.0, 45.0);
+}
+
+double timedCarbBar(double tempC, double volumes, int days) =>
+    timedCarbPSI(tempC, volumes, days) * 0.0689476;
+
+/// Gram sukrose (vanlig sukker) for primingkarbonering.
+double primingSucroseGrams({
+  required double targetVolumes,
+  required double fermentTempC,
+  required double batchLiters,
+}) {
+  final needed = (targetVolumes - residualCO2(fermentTempC)).clamp(0.0, 10.0);
+  return needed * batchLiters * 4.0;
+}
+
+/// Gram dextrose (druesukker/corn sugar) for primingkarbonering.
+double primingDextroseGrams({
+  required double targetVolumes,
+  required double fermentTempC,
+  required double batchLiters,
+}) {
+  final needed = (targetVolumes - residualCO2(fermentTempC)).clamp(0.0, 10.0);
+  return needed * batchLiters * 4.5;
 }
 
 // ─── Enhetskonvertering ───────────────────────────────────────────────────────

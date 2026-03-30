@@ -80,6 +80,7 @@ class _TimerScreenState extends State<TimerScreen> {
   String _batchName = '';
 
   // Whirlpool
+  bool _useWhirlpool = true;
   int _wpMinutes = 20;
   int _wpElapsedSeconds = 0;
   Timer? _wpTicker;
@@ -168,7 +169,10 @@ class _TimerScreenState extends State<TimerScreen> {
     _ticker?.cancel();
     setState(() => _phase = _Phase.boilDone);
     HapticFeedback.vibrate();
-    _notify('Bryggekalkulator', 'Koking ferdig! Klar for whirlpool 🌀');
+    final msg = _useWhirlpool
+        ? 'Koking ferdig! Klar for kjøling og whirlpool 🌀'
+        : 'Koking ferdig! 🍺';
+    _notify('Bryggekalkulator', msg);
     context.read<MqttProvider>().publishEvent(
       event: 'ferdig',
       name: 'Koking ferdig',
@@ -265,7 +269,7 @@ class _TimerScreenState extends State<TimerScreen> {
   }
 
   void _showWpTimePicker() {
-    if (_phase != _Phase.boilDone) return;
+    if (_phase != _Phase.boilDone && _phase != _Phase.setup) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -476,13 +480,34 @@ class _TimerScreenState extends State<TimerScreen> {
                 ),
               ],
 
-              // Whirlpool-seksjon etter kok
-              if (_phase == _Phase.boilDone) ...[
+              // Whirlpool-konfig i setup
+              if (_phase == _Phase.setup) ...[
+                const SizedBox(height: 12),
+                _WhirlpoolToggle(
+                  enabled: _useWhirlpool,
+                  wpMinutes: _wpMinutes,
+                  onToggle: (v) => setState(() => _useWhirlpool = v),
+                  onTapTime: _showWpTimePicker,
+                ),
+              ],
+
+              // Whirlpool-seksjon etter kok (kun hvis aktivert)
+              if (_phase == _Phase.boilDone && _useWhirlpool) ...[
                 const SizedBox(height: 24),
                 _WhirlpoolSetup(
                   wpMinutes: _wpMinutes,
                   onTapTime: _showWpTimePicker,
                   onStart: _startWhirlpool,
+                ),
+              ],
+
+              // Ferdig-knapp etter kok uten whirlpool
+              if (_phase == _Phase.boilDone && !_useWhirlpool) ...[
+                const SizedBox(height: 24),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Start ny bryggedag'),
+                  onPressed: _resetBoil,
                 ),
               ],
             ],
@@ -704,17 +729,45 @@ class _BoilControls extends StatelessWidget {
 
 // ── Koketid-sheet ─────────────────────────────────────────────────────────────
 
-class _BoilTimeSheet extends StatelessWidget {
+class _BoilTimeSheet extends StatefulWidget {
   final int current;
   final ValueChanged<int> onSelected;
 
   const _BoilTimeSheet({required this.current, required this.onSelected});
 
   @override
+  State<_BoilTimeSheet> createState() => _BoilTimeSheetState();
+}
+
+class _BoilTimeSheetState extends State<_BoilTimeSheet> {
+  bool _custom = false;
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final options = [30, 45, 60, 75, 90];
+    _custom = !options.contains(widget.current);
+    _ctrl = TextEditingController(
+        text: _custom ? widget.current.toString() : '');
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final options = [30, 45, 60, 75, 90];
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.only(
+        left: 24,
+        right: 24,
+        top: 24,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -725,16 +778,16 @@ class _BoilTimeSheet extends StatelessWidget {
           const SizedBox(height: 16),
           Row(
             children: options.map((m) {
-              final sel = current == m;
+              final sel = !_custom && widget.current == m;
               return Expanded(
                 child: GestureDetector(
                   onTap: () {
-                    onSelected(m);
+                    widget.onSelected(m);
                     Navigator.pop(context);
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     decoration: BoxDecoration(
                       color: sel ? AppTheme.amber : AppTheme.surfaceVariant,
@@ -758,6 +811,74 @@ class _BoilTimeSheet extends StatelessWidget {
                 ),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 12),
+          // Egendefinert
+          GestureDetector(
+            onTap: () => setState(() => _custom = true),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _custom ? AppTheme.amber.withValues(alpha: 0.12) : AppTheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _custom ? AppTheme.amber.withValues(alpha: 0.5) : Colors.transparent,
+                ),
+              ),
+              child: _custom
+                  ? Row(
+                      children: [
+                        const Icon(Icons.edit_outlined,
+                            color: AppTheme.amber, size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _ctrl,
+                            autofocus: true,
+                            keyboardType: TextInputType.number,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16),
+                            decoration: const InputDecoration.collapsed(
+                              hintText: 'Antall minutter',
+                              hintStyle: TextStyle(color: Colors.white38),
+                            ),
+                          ),
+                        ),
+                        const Text('min',
+                            style: TextStyle(color: Colors.white54, fontSize: 13)),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: () {
+                            final v = int.tryParse(_ctrl.text);
+                            if (v != null && v >= 1 && v <= 300) {
+                              widget.onSelected(v);
+                              Navigator.pop(context);
+                            }
+                          },
+                          style: ElevatedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 8),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.edit_outlined,
+                            color: Colors.white38, size: 15),
+                        SizedBox(width: 6),
+                        Text('Egendefinert',
+                            style: TextStyle(
+                                color: Colors.white38, fontSize: 13)),
+                      ],
+                    ),
+            ),
           ),
           const SizedBox(height: 8),
         ],
@@ -858,19 +979,142 @@ class _WhirlpoolSetup extends StatelessWidget {
   }
 }
 
+// ── Whirlpool-toggle (setup-fase) ─────────────────────────────────────────────
+
+class _WhirlpoolToggle extends StatelessWidget {
+  final bool enabled;
+  final int wpMinutes;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onTapTime;
+
+  const _WhirlpoolToggle({
+    required this.enabled,
+    required this.wpMinutes,
+    required this.onToggle,
+    required this.onTapTime,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+            color: const Color(0xFF4FC3F7).withValues(alpha: enabled ? 0.3 : 0.1),
+            width: 1),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+            onTap: () => onToggle(!enabled),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.water,
+                      color: enabled
+                          ? const Color(0xFF4FC3F7)
+                          : Colors.white24,
+                      size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Whirlpool',
+                        style: TextStyle(
+                            color: enabled ? Colors.white70 : Colors.white30,
+                            fontSize: 14)),
+                  ),
+                  Switch(
+                    value: enabled,
+                    onChanged: onToggle,
+                    activeColor: const Color(0xFF4FC3F7),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (enabled) ...[
+            Divider(
+                height: 1,
+                color: const Color(0xFF4FC3F7).withValues(alpha: 0.15)),
+            InkWell(
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.circular(12)),
+              onTap: onTapTime,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 28),
+                    const Expanded(
+                      child: Text('Varighet',
+                          style:
+                              TextStyle(color: Colors.white54, fontSize: 13)),
+                    ),
+                    Text('$wpMinutes min',
+                        style: const TextStyle(
+                            color: Color(0xFF4FC3F7),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.expand_more,
+                        color: Colors.white30, size: 16),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 // ── Whirlpool-tidsvelger sheet ────────────────────────────────────────────────
 
-class _WpTimeSheet extends StatelessWidget {
+class _WpTimeSheet extends StatefulWidget {
   final int current;
   final ValueChanged<int> onSelected;
 
   const _WpTimeSheet({required this.current, required this.onSelected});
 
   @override
+  State<_WpTimeSheet> createState() => _WpTimeSheetState();
+}
+
+class _WpTimeSheetState extends State<_WpTimeSheet> {
+  bool _custom = false;
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final options = [10, 15, 20, 25, 30];
+    _custom = !options.contains(widget.current);
+    _ctrl = TextEditingController(
+        text: _custom ? widget.current.toString() : '');
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final options = [10, 15, 20, 25, 30];
+    const accent = Color(0xFF4FC3F7);
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.only(
+        left: 24,
+        right: 24,
+        top: 24,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -881,21 +1125,19 @@ class _WpTimeSheet extends StatelessWidget {
           const SizedBox(height: 16),
           Row(
             children: options.map((m) {
-              final sel = current == m;
+              final sel = !_custom && widget.current == m;
               return Expanded(
                 child: GestureDetector(
                   onTap: () {
-                    onSelected(m);
+                    widget.onSelected(m);
                     Navigator.pop(context);
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     decoration: BoxDecoration(
-                      color: sel
-                          ? const Color(0xFF4FC3F7)
-                          : AppTheme.surfaceVariant,
+                      color: sel ? accent : AppTheme.surfaceVariant,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     alignment: Alignment.center,
@@ -916,6 +1158,80 @@ class _WpTimeSheet extends StatelessWidget {
                 ),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => setState(() => _custom = true),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _custom
+                    ? accent.withValues(alpha: 0.12)
+                    : AppTheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _custom
+                      ? accent.withValues(alpha: 0.5)
+                      : Colors.transparent,
+                ),
+              ),
+              child: _custom
+                  ? Row(
+                      children: [
+                        const Icon(Icons.edit_outlined,
+                            color: accent, size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _ctrl,
+                            autofocus: true,
+                            keyboardType: TextInputType.number,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16),
+                            decoration: const InputDecoration.collapsed(
+                              hintText: 'Antall minutter',
+                              hintStyle: TextStyle(color: Colors.white38),
+                            ),
+                          ),
+                        ),
+                        const Text('min',
+                            style:
+                                TextStyle(color: Colors.white54, fontSize: 13)),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: () {
+                            final v = int.tryParse(_ctrl.text);
+                            if (v != null && v >= 1 && v <= 120) {
+                              widget.onSelected(v);
+                              Navigator.pop(context);
+                            }
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: Colors.black87,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 8),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.edit_outlined,
+                            color: Colors.white38, size: 15),
+                        SizedBox(width: 6),
+                        Text('Egendefinert',
+                            style: TextStyle(
+                                color: Colors.white38, fontSize: 13)),
+                      ],
+                    ),
+            ),
           ),
           const SizedBox(height: 8),
         ],

@@ -170,7 +170,7 @@ class _SugarResult extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final yieldPct = sugarType == 'dextrose' ? '51 %' : '46 %';
+    final yieldPct = sugarType == 'dextrose' ? '56 %' : '61 %';
     final typeName = sugarType == 'dextrose' ? 'Dextrose' : 'Sukrose';
     return Container(
       padding: const EdgeInsets.all(28),

@@ -9,6 +9,8 @@ class Batch {
   final double fg;
   final double abv;
   final String notes;
+  final String style;
+  final String yeastStrain;
 
   const Batch({
     required this.id,
@@ -19,11 +21,15 @@ class Batch {
     required this.fg,
     required this.abv,
     this.notes = '',
+    this.style = '',
+    this.yeastStrain = '',
   });
 
   Batch copyWith({
     String? name,
     String? notes,
+    String? style,
+    String? yeastStrain,
   }) {
     return Batch(
       id: id,
@@ -34,6 +40,8 @@ class Batch {
       fg: fg,
       abv: abv,
       notes: notes ?? this.notes,
+      style: style ?? this.style,
+      yeastStrain: yeastStrain ?? this.yeastStrain,
     );
   }
 
@@ -46,6 +54,8 @@ class Batch {
         'fg': fg,
         'abv': abv,
         'notes': notes,
+        'style': style,
+        'yeastStrain': yeastStrain,
       };
 
   factory Batch.fromJson(Map<String, dynamic> json) => Batch(
@@ -57,6 +67,8 @@ class Batch {
         fg: (json['fg'] as num).toDouble(),
         abv: (json['abv'] as num).toDouble(),
         notes: json['notes'] as String? ?? '',
+        style: json['style'] as String? ?? '',
+        yeastStrain: json['yeastStrain'] as String? ?? '',
       );
 
   static List<Batch> listFromJson(String jsonStr) {

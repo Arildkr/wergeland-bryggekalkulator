@@ -24,6 +24,8 @@ class MqttService {
   MqttServerClient? _client;
   MqttConnectionStatus _status = MqttConnectionStatus.disconnected;
   String? _lastError;
+  MqttConfig? _lastConfig;
+  bool _shouldReconnect = false;
 
   MqttConnectionStatus get status => _status;
   String? get lastError => _lastError;
@@ -46,6 +48,8 @@ class MqttService {
     _client!.logging(on: false);
     _client!.keepAlivePeriod = 60;
     _client!.connectTimeoutPeriod = 5000;
+    _lastConfig = config;
+    _shouldReconnect = true;
     _client!.onDisconnected = _onDisconnected;
 
     final connMsg = MqttConnectMessage()
@@ -81,9 +85,17 @@ class MqttService {
 
   void _onDisconnected() {
     _status = MqttConnectionStatus.disconnected;
+    if (_shouldReconnect && _lastConfig != null) {
+      Future.delayed(const Duration(seconds: 10), () {
+        if (_shouldReconnect && _lastConfig != null) {
+          connect(_lastConfig!);
+        }
+      });
+    }
   }
 
   Future<void> disconnect() async {
+    _shouldReconnect = false;
     _client?.disconnect();
     _client = null;
     _status = MqttConnectionStatus.disconnected;

@@ -181,7 +181,9 @@ class _BatchCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        dateStr,
+                        batch.style.isNotEmpty
+                            ? '${batch.style}  ·  $dateStr'
+                            : dateStr,
                         style: const TextStyle(
                             color: Colors.white38, fontSize: 12),
                       ),
@@ -217,6 +219,8 @@ class _BatchCard extends StatelessWidget {
   void _showDetail(BuildContext context) {
     final nameCtrl = TextEditingController(text: batch.name);
     final notesCtrl = TextEditingController(text: batch.notes);
+    final styleCtrl = TextEditingController(text: batch.style);
+    final yeastCtrl = TextEditingController(text: batch.yeastStrain);
 
     showModalBottomSheet(
       context: context,
@@ -290,7 +294,37 @@ class _BatchCard extends StatelessWidget {
                     highlight: true),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: styleCtrl,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: const InputDecoration(
+                      labelText: 'Ølstil',
+                      hintText: 'IPA, Stout, …',
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: yeastCtrl,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: const InputDecoration(
+                      labelText: 'Gjær',
+                      hintText: 'US-05, WY1056, …',
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             TextField(
               controller: notesCtrl,
               style: const TextStyle(color: Colors.white),
@@ -310,6 +344,8 @@ class _BatchCard extends StatelessWidget {
                       ? batch.name
                       : nameCtrl.text.trim(),
                   notes: notesCtrl.text.trim(),
+                  style: styleCtrl.text.trim(),
+                  yeastStrain: yeastCtrl.text.trim(),
                 );
                 context.read<BatchProvider>().updateBatch(updated);
                 Navigator.pop(ctx);

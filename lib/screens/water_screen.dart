@@ -14,10 +14,16 @@ class _WaterScreenState extends State<WaterScreen> {
   double _maltKg = 5.0;
   double _batchL = 20.0;
   double _ratio = 2.5;
+  double _evapL = 3.0;
+  double _absorptionPerKg = 0.8;
 
   double get _mashL => mashWater(_maltKg, ratio: _ratio);
-  double get _spargeL => spargeWater(_batchL, _maltKg, ratio: _ratio);
+  double get _spargeL => spargeWater(_batchL, _maltKg,
+      ratio: _ratio,
+      absorptionPerKg: _absorptionPerKg,
+      evaporationLiters: _evapL);
   double get _totalL => _mashL + _spargeL;
+  double get _preBoilL => _batchL + _evapL;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +37,8 @@ class _WaterScreenState extends State<WaterScreen> {
               _maltKg = 5.0;
               _batchL = 20.0;
               _ratio = 2.5;
+              _evapL = 3.0;
+              _absorptionPerKg = 0.8;
             }),
           ),
         ],
@@ -53,7 +61,7 @@ class _WaterScreenState extends State<WaterScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHSTØRRELSE',
+              label: 'BATCHSTØRRELSE (etter kok)',
               value: _batchL,
               step: 1.0,
               min: 5.0,
@@ -62,6 +70,18 @@ class _WaterScreenState extends State<WaterScreen> {
               decimals: 0,
               presets: const [20, 25, 30, 40, 50, 60, 65],
               onChanged: (v) => setState(() => _batchL = v),
+            ),
+            const SizedBox(height: 16),
+            StepperInput(
+              label: 'KOKEFORDAMPNING',
+              value: _evapL,
+              step: 0.5,
+              min: 0.0,
+              max: 15.0,
+              unit: 'liter',
+              decimals: 1,
+              presets: const [2, 3, 4, 5, 6, 8],
+              onChanged: (v) => setState(() => _evapL = v),
             ),
             const SizedBox(height: 20),
             Container(
@@ -112,6 +132,60 @@ class _WaterScreenState extends State<WaterScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'KORNABSORPSJON',
+                    style: TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                        letterSpacing: 0.5),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('0.5 L/kg',
+                          style: TextStyle(
+                              color: Colors.white30, fontSize: 11)),
+                      Text(
+                        '${_absorptionPerKg.toStringAsFixed(1)} L/kg',
+                        style: const TextStyle(
+                            color: AppTheme.amber,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15),
+                      ),
+                      const Text('1.2 L/kg',
+                          style: TextStyle(
+                              color: Colors.white30, fontSize: 11)),
+                    ],
+                  ),
+                  Slider(
+                    value: _absorptionPerKg,
+                    min: 0.5,
+                    max: 1.2,
+                    divisions: 7,
+                    activeColor: AppTheme.amber,
+                    inactiveColor: AppTheme.surface,
+                    onChanged: (v) =>
+                        setState(() => _absorptionPerKg = v),
+                  ),
+                  const Text(
+                    'Typisk 0.8 L/kg for godt modifisert malt · 1.0 L/kg for råkorn',
+                    style: TextStyle(color: Colors.white24, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 24),
             _WaterResult(
               label: 'Meskevann',
@@ -127,6 +201,14 @@ class _WaterScreenState extends State<WaterScreen> {
               icon: Icons.water_drop_outlined,
               description: 'Skyller restekstrakt fra malten',
               color: const Color(0xFF81C784),
+            ),
+            const SizedBox(height: 12),
+            _WaterResult(
+              label: 'Pre-boil volum',
+              value: _preBoilL,
+              icon: Icons.local_fire_department_outlined,
+              description: 'Forventet volum før kok starter',
+              color: const Color(0xFFFF8A65),
             ),
             const SizedBox(height: 12),
             _WaterResult(

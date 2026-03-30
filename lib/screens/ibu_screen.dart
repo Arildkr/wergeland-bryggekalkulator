@@ -1,0 +1,599 @@
+import 'package:flutter/material.dart';
+import '../theme.dart';
+import '../utils/calculations.dart';
+import '../widgets/stepper_input.dart';
+
+class IbuScreen extends StatefulWidget {
+  const IbuScreen({super.key});
+
+  @override
+  State<IbuScreen> createState() => _IbuScreenState();
+}
+
+class _IbuScreenState extends State<IbuScreen> {
+  double _volumeL = 20.0;
+  double _wortSG = 1.050;
+  final List<_HopAddition> _hops = [
+    _HopAddition(name: 'Humle 1', grams: 30, aa: 10.0, minutes: 60),
+  ];
+
+  double get _totalIbu => _hops.fold(0.0, (sum, h) => sum + ibuContribution(
+        grams: h.grams,
+        aa: h.aa,
+        timeMins: h.minutes.toDouble(),
+        wortSG: _wortSG,
+        volumeLiters: _volumeL,
+      ));
+
+  double get _buGu => _wortSG > 1.0
+      ? _totalIbu / ((_wortSG - 1) * 1000)
+      : 0.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('IBU-kalkulator'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () => setState(() {
+              _volumeL = 20.0;
+              _wortSG = 1.050;
+              _hops
+                ..clear()
+                ..add(_HopAddition(
+                    name: 'Humle 1', grams: 30, aa: 10.0, minutes: 60));
+            }),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Vørterinnstillinger
+            StepperInput(
+              label: 'KOKEVOLUM',
+              value: _volumeL,
+              step: 1.0,
+              min: 5.0,
+              max: 100.0,
+              unit: 'liter',
+              decimals: 0,
+              presets: const [20, 25, 30, 40, 50, 60, 65],
+              onChanged: (v) => setState(() => _volumeL = v),
+            ),
+            const SizedBox(height: 16),
+            StepperInput(
+              label: 'PRE-BOIL SG',
+              value: _wortSG,
+              step: 0.005,
+              min: 1.020,
+              max: 1.120,
+              unit: 'SG',
+              decimals: 3,
+              presets: const [1.040, 1.050, 1.060, 1.070, 1.080],
+              onChanged: (v) => setState(() => _wortSG = v),
+            ),
+            const SizedBox(height: 24),
+
+            // Tilsetninger
+            Row(
+              children: [
+                const Text('HUMLETILSETNINGER',
+                    style: TextStyle(
+                        color: Colors.white38,
+                        fontSize: 11,
+                        letterSpacing: 1.5)),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => setState(() => _hops.add(_HopAddition(
+                        name: 'Humle ${_hops.length + 1}',
+                        grams: 20,
+                        aa: 10.0,
+                        minutes: 15,
+                      ))),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.amber.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.add, size: 14, color: AppTheme.amber),
+                        SizedBox(width: 4),
+                        Text('Legg til',
+                            style: TextStyle(
+                                color: AppTheme.amber, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ..._hops.asMap().entries.map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _HopRow(
+                    hop: e.value,
+                    index: e.key,
+                    ibu: ibuContribution(
+                      grams: e.value.grams,
+                      aa: e.value.aa,
+                      timeMins: e.value.minutes.toDouble(),
+                      wortSG: _wortSG,
+                      volumeLiters: _volumeL,
+                    ),
+                    canDelete: _hops.length > 1,
+                    onDelete: () => setState(() => _hops.removeAt(e.key)),
+                    onChanged: () => setState(() {}),
+                  ),
+                )),
+            const SizedBox(height: 16),
+
+            // Resultat
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                    color: const Color(0xFF80CBC4).withValues(alpha: 0.4),
+                    width: 1.5),
+              ),
+              child: Column(
+                children: [
+                  const Text('TOTAL IBU',
+                      style: TextStyle(
+                          color: Colors.white38,
+                          fontSize: 11,
+                          letterSpacing: 2)),
+                  const SizedBox(height: 8),
+                  Text(_totalIbu.toStringAsFixed(1),
+                      style: const TextStyle(
+                          color: Color(0xFF80CBC4),
+                          fontSize: 64,
+                          fontWeight: FontWeight.bold,
+                          height: 1)),
+                  const SizedBox(height: 8),
+                  Text(
+                    _ibuDesc(_totalIbu),
+                    style: const TextStyle(
+                        color: Colors.white38, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'BU:GU = ${_buGu.toStringAsFixed(2)}'
+                      '  ·  ${_buGuDesc(_buGu)}',
+                      style: const TextStyle(
+                          color: Colors.white38, fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _IbuBar(ibu: _totalIbu),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            _StyleReferenceTable(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _ibuDesc(double ibu) {
+    if (ibu < 10) return 'Nesten ingen bitterhet';
+    if (ibu < 20) return 'Mild, lett bitter';
+    if (ibu < 35) return 'Moderat bitter';
+    if (ibu < 50) return 'Markert bitter';
+    if (ibu < 70) return 'Svært bitter';
+    return 'Ekstremt bitter';
+  }
+
+  String _buGuDesc(double buGu) {
+    if (buGu < 0.4) return 'Søtlig, maltfokusert';
+    if (buGu < 0.6) return 'Balansert';
+    if (buGu < 0.8) return 'Tørr, bitter';
+    return 'Svært tørr og bitter';
+  }
+}
+
+// ── Hop-tilsetning modell ──────────────────────────────────────────────────────
+
+class _HopAddition {
+  String name;
+  double grams;
+  double aa;
+  int minutes;
+
+  _HopAddition({
+    required this.name,
+    required this.grams,
+    required this.aa,
+    required this.minutes,
+  });
+}
+
+// ── Hop-rad widget ─────────────────────────────────────────────────────────────
+
+class _HopRow extends StatelessWidget {
+  final _HopAddition hop;
+  final int index;
+  final double ibu;
+  final bool canDelete;
+  final VoidCallback onDelete;
+  final VoidCallback onChanged;
+
+  const _HopRow({
+    required this.hop,
+    required this.index,
+    required this.ibu,
+    required this.canDelete,
+    required this.onDelete,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => _rename(context),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.grass_outlined,
+                          size: 14,
+                          color: Color(0xFF80CBC4)),
+                      const SizedBox(width: 6),
+                      Text(hop.name,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.edit_outlined,
+                          size: 11, color: Colors.white24),
+                    ],
+                  ),
+                ),
+              ),
+              Text('${ibu.toStringAsFixed(1)} IBU',
+                  style: const TextStyle(
+                      color: Color(0xFF80CBC4),
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold)),
+              if (canDelete) ...[
+                const SizedBox(width: 10),
+                GestureDetector(
+                  onTap: onDelete,
+                  child: const Icon(Icons.close,
+                      size: 16, color: Colors.white24),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _MiniStepper(
+                  label: 'GRAM',
+                  value: hop.grams,
+                  step: 5,
+                  min: 1,
+                  max: 500,
+                  decimals: 0,
+                  onChanged: (v) {
+                    hop.grams = v;
+                    onChanged();
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MiniStepper(
+                  label: 'AA %',
+                  value: hop.aa,
+                  step: 0.5,
+                  min: 1.0,
+                  max: 25.0,
+                  decimals: 1,
+                  onChanged: (v) {
+                    hop.aa = v;
+                    onChanged();
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MiniStepper(
+                  label: 'MIN',
+                  value: hop.minutes.toDouble(),
+                  step: 5,
+                  min: 0,
+                  max: 90,
+                  decimals: 0,
+                  onChanged: (v) {
+                    hop.minutes = v.round();
+                    onChanged();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _rename(BuildContext context) {
+    final ctrl = TextEditingController(text: hop.name);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Navn på humle',
+            style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            contentPadding:
+                EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Avbryt',
+                style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (ctrl.text.trim().isNotEmpty) {
+                hop.name = ctrl.text.trim();
+                onChanged();
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Mini stepper ───────────────────────────────────────────────────────────────
+
+class _MiniStepper extends StatelessWidget {
+  final String label;
+  final double value;
+  final double step;
+  final double min;
+  final double max;
+  final int decimals;
+  final ValueChanged<double> onChanged;
+
+  const _MiniStepper({
+    required this.label,
+    required this.value,
+    required this.step,
+    required this.min,
+    required this.max,
+    required this.decimals,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white38, fontSize: 10, letterSpacing: 0.5)),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              GestureDetector(
+                onTap: () {
+                  final v = (value - step).clamp(min, max);
+                  if (v != value) onChanged(v);
+                },
+                child: const Icon(Icons.remove, size: 16, color: Colors.white38),
+              ),
+              Text(
+                decimals == 0
+                    ? value.toInt().toString()
+                    : value.toStringAsFixed(decimals),
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold),
+              ),
+              GestureDetector(
+                onTap: () {
+                  final v = (value + step).clamp(min, max);
+                  if (v != value) onChanged(v);
+                },
+                child: const Icon(Icons.add, size: 16, color: Colors.white38),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── IBU bar ────────────────────────────────────────────────────────────────────
+
+class _IbuBar extends StatelessWidget {
+  final double ibu;
+
+  const _IbuBar({required this.ibu});
+
+  @override
+  Widget build(BuildContext context) {
+    final ranges = [
+      ('Lett', 0.0, 20.0, Colors.green[300]!),
+      ('Moderat', 20.0, 40.0, Colors.yellow[600]!),
+      ('Bitter', 40.0, 60.0, Colors.orange),
+      ('Svært bitter', 60.0, 100.0, Colors.red[400]!),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Row(
+            children: ranges.map((r) {
+              final filled = ibu.clamp(r.$2, r.$3);
+              final fraction = (filled - r.$2) / (r.$3 - r.$2);
+              return Expanded(
+                child: Container(
+                  height: 6,
+                  color: r.$4.withValues(
+                      alpha: fraction > 0 ? 0.3 + fraction * 0.7 : 0.15),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: ranges
+              .map((r) => Expanded(
+                    child: Text(r.$1,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white24, fontSize: 9)),
+                  ))
+              .toList(),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Referansetabell ────────────────────────────────────────────────────────────
+
+class _StyleReferenceTable extends StatefulWidget {
+  @override
+  State<_StyleReferenceTable> createState() => _StyleReferenceTableState();
+}
+
+class _StyleReferenceTableState extends State<_StyleReferenceTable> {
+  bool _expanded = false;
+
+  static const _rows = [
+    ('Witbier / Hveteøl', '8–20'),
+    ('Pale Ale', '20–40'),
+    ('IPA', '40–70'),
+    ('Double IPA', '60–100+'),
+    ('Stout / Porter', '25–45'),
+    ('Lager / Pilsner', '15–40'),
+    ('Belgisk ale', '20–35'),
+    ('Barleywine', '35–70'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        GestureDetector(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceVariant,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.format_list_bulleted,
+                    size: 13, color: Colors.white38),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('IBU-referanse per ølstil',
+                      style:
+                          TextStyle(color: Colors.white38, fontSize: 12)),
+                ),
+                Icon(_expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 16, color: Colors.white24),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeInOut,
+          child: _expanded
+              ? Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceVariant,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    children: _rows
+                        .map((r) => Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                      child: Text(r.$1,
+                                          style: const TextStyle(
+                                              color: Colors.white60,
+                                              fontSize: 12))),
+                                  Text('${r.$2} IBU',
+                                      style: const TextStyle(
+                                          color: AppTheme.amber,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                            ))
+                        .toList(),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+}

@@ -7,6 +7,8 @@ import 'sugar_screen.dart';
 import 'spirit_screen.dart';
 import 'emergency_screen.dart';
 import 'converter_screen.dart';
+import 'carbonation_screen.dart';
+import 'ibu_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -79,6 +81,22 @@ class HomeScreen extends StatelessWidget {
                   icon: Icons.water_drop_outlined,
                   iconColor: Color(0xFF4FC3F7),
                   onTap: () => _push(context, const WaterScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'Karbonering',
+                  subtitle: 'Trykk-karbonering · Sukkerpriming per batch/flaske',
+                  icon: Icons.bubble_chart_outlined,
+                  iconColor: Color(0xFF80DEEA),
+                  onTap: () => _push(context, const CarbonationScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'IBU-kalkulator',
+                  subtitle: 'Humlebitterhet · Tinseth-formel · BU:GU',
+                  icon: Icons.grass_outlined,
+                  iconColor: Color(0xFF80CBC4),
+                  onTap: () => _push(context, const IbuScreen()),
                 ),
                 _Section('TILSETNINGER'),
                 CalcCard(
