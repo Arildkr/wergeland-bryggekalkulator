@@ -5,6 +5,7 @@ import 'providers/settings_provider.dart';
 import 'providers/batch_provider.dart';
 import 'providers/mqtt_provider.dart';
 import 'screens/timer_screen.dart';
+import 'services/brew_notifications.dart';
 import 'theme.dart';
 import 'screens/home_screen.dart';
 import 'screens/batch_screen.dart';
@@ -18,7 +19,7 @@ void main() async {
     statusBarIconBrightness: Brightness.light,
   ));
 
-  await initNotifications();
+  await BrewNotifications.instance.init();
 
   final settings = SettingsProvider();
   final batches = BatchProvider();

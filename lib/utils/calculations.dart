@@ -35,13 +35,14 @@ double realAttenuation(double ogSG, double fgSG) {
   return ((ogPlato - realExtract) / ogPlato) * 100;
 }
 
-/// Kalorier per 100 ml (tilnærmet)
+/// Kalorier (kcal) per 100 ml etter ASBC-metoden.
+/// Bruker reell ekstrakt: tilsynelatende FG er for lav fordi alkohol er
+/// lettere enn vann.
 double caloriesPer100ml(double ogSG, double fgSG) {
-  final abv = calculateABV(ogSG, fgSG);
-  final fgPlato = sgToPlato(fgSG);
-  final alcoholCal = abv * 10 * 0.789 * 7.1;
-  final extractCal = fgPlato * 10 * 4.1;
-  return (alcoholCal + extractCal) / 10;
+  final abw = calculateABV(ogSG, fgSG) * 0.794 / fgSG;
+  final realExtract = 0.1808 * sgToPlato(ogSG) + 0.8192 * sgToPlato(fgSG);
+  final extractCal = max(0.0, 4.0 * (realExtract - 0.1));
+  return (6.9 * abw + extractCal) * fgSG;
 }
 
 /// ABV-økning ved tilsatt sukker.
@@ -59,14 +60,17 @@ double abvFromSugar({
   return (ethanolMl / (batchLiters * 1000)) * 100;
 }
 
-/// ABV-økning ved tilsatt sprit
-double abvFromSpirit({
+/// Alkoholprosent etter at sprit er blandet i ølet.
+/// Tar hensyn til at spriten også øker volumet. batchLiters = før tilsetning.
+double abvAfterSpirit({
+  required double beerAbvPercent,
   required double spiritLiters,
   required double spiritAbvPercent,
   required double batchLiters,
 }) {
-  if (batchLiters <= 0 || spiritLiters <= 0) return 0.0;
-  return (spiritLiters * spiritAbvPercent) / batchLiters;
+  if (batchLiters <= 0 || spiritLiters <= 0) return beerAbvPercent;
+  return (batchLiters * beerAbvPercent + spiritLiters * spiritAbvPercent) /
+      (batchLiters + spiritLiters);
 }
 
 /// Meskevann i liter
@@ -131,13 +135,20 @@ double refractometerFGtoSG(double ogBrix, double fgBrix) {
 /// Hydrometre er kalibrert for 20 °C.
 /// Returnerer korrigert SG.
 double hydrometerTempCorrection(double measuredSG, double tempC) {
-  // Standard ASBC korreksjonskurve (polynom)
-  final t = tempC;
-  final correction = 1.00130346
-      - 0.000134722124 * t
-      + 0.00000204052596 * t * t
-      - 0.00000000232820948 * t * t * t;
-  return measuredSG / correction;
+  return measuredSG *
+      _hydrometerFactor(tempC) /
+      _hydrometerFactor(hydrometerCalibrationC);
+}
+
+const double hydrometerCalibrationC = 20.0;
+
+/// Standard korreksjonspolynom. Koeffisientene gjelder grader Fahrenheit.
+double _hydrometerFactor(double tempC) {
+  final f = celsiusToFahrenheit(tempC);
+  return 1.00130346
+      - 0.000134722124 * f
+      + 0.00000204052596 * f * f
+      - 0.00000000232820948 * f * f * f;
 }
 
 // ─── Strike water ─────────────────────────────────────────────────────────────
@@ -150,7 +161,8 @@ double strikeWaterTemp({
   required double targetMashTemp,
   required double grainTemp,
 }) {
-  return (0.2 / ratio) * (targetMashTemp - grainTemp) + targetMashTemp;
+  // 0,41 gjelder L/kg. (0,2 er konstanten for quart/pund.)
+  return (0.41 / ratio) * (targetMashTemp - grainTemp) + targetMashTemp;
 }
 
 // ─── Vørter-justering ─────────────────────────────────────────────────────────
@@ -201,7 +213,8 @@ double ibuContribution({
 }) {
   if (grams <= 0 || aa <= 0 || volumeLiters <= 0) return 0.0;
   final u = hopUtilization(wortSG, timeMins);
-  return (aa / 100) * u * grams * 10 / volumeLiters;
+  // gram * 1000 = mg, og IBU = mg isomerisert alfasyre per liter
+  return (aa / 100) * u * grams * 1000 / volumeLiters;
 }
 
 // ─── Karbonering ─────────────────────────────────────────────────────────────

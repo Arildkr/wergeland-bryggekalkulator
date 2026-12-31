@@ -1,7 +1,7 @@
 name: kalkulator
 description: "Wergeland bryggekalkulator"
 publish_to: 'none'
-version: 1.0.0+3
+version: 1.0.1+4
 
 environment:
   sdk: ^3.11.4
@@ -14,6 +14,7 @@ dependencies:
   shared_preferences: ^2.3.4
   mqtt_client: ^10.4.0
   flutter_local_notifications: ^18.0.0
+  timezone: ^0.10.0
 
 dev_dependencies:
   flutter_test:
