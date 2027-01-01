@@ -9,6 +9,8 @@ import 'emergency_screen.dart';
 import 'converter_screen.dart';
 import 'carbonation_screen.dart';
 import 'ibu_screen.dart';
+import 'pitch_screen.dart';
+import 'water_salt_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -93,10 +95,26 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 CalcCard(
                   title: 'IBU-kalkulator',
-                  subtitle: 'Humlebitterhet · Tinseth-formel · BU:GU',
+                  subtitle: 'Humlebitterhet · Tinseth · Whirlpool IBU · BU:GU',
                   icon: Icons.grass_outlined,
                   iconColor: Color(0xFF80CBC4),
                   onTap: () => _push(context, const IbuScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'Gjær-pitch rate',
+                  subtitle: 'Nødvendige gjærceller · Ale · Lager · Kveik',
+                  icon: Icons.bubble_chart_outlined,
+                  iconColor: Color(0xFFFFB74D),
+                  onTap: () => _push(context, const PitchScreen()),
+                ),
+                const SizedBox(height: 10),
+                CalcCard(
+                  title: 'Vannjustering',
+                  subtitle: 'Salter · Ioneprofil · RO-vann · SO₄:Cl balanse',
+                  icon: Icons.science_outlined,
+                  iconColor: Color(0xFF4FC3F7),
+                  onTap: () => _push(context, const WaterSaltScreen()),
                 ),
                 _Section('TILSETNINGER'),
                 CalcCard(

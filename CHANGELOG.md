@@ -1,5 +1,51 @@
 # Versjonslogg — Wergeland bryggekalkulator
 
+## 1.1.1 (2026-03-31) — Feilrettinger
+
+### Feilrettinger
+- Whirlpool IBU: eksponentiell Arrhenius-kinetikk (Malowicki & Shellhammer) erstatter lineær modell — 85°C gir nå ~15% av kokeeffekt i stedet for 50%
+- Refraktometer i SG-modus: SG-verdier konverteres nå korrekt til Brix internt før Terrill-korreksjon
+- Refraktometer: enhetsbytte (SG/°Plato) trigget ikke lenger feil konvertering av verdiene
+
+---
+
+## 1.1.0 (2026-03-31) — Nye kalkulatorer og forbedringer
+
+### Nye kalkulatorer
+- **IBU-kalkulator** — Tinseth-formel, BU:GU-ratio, visuell bitterhetsskala og stilreferanse
+- **Whirlpool / Hop Stand IBU** — temperaturjustert isomerisering (71–99 °C) som del av IBU-kalkulatoren
+- **Karbonering** — trykk-karbonering (PSI/BAR) med temperatur og tid, sukkerpriming per batch og flaske
+- **Gjær-pitch rate** — nødvendige gjærceller for ale, lager og kveik; antall tørrgjær- og flytende gjærpakker
+- **Vannjustering** — stilbasert saltoppskrift (gips, CaCl₂, bittersalt, NaHCO₃) med ioneprofil og SO₄:Cl-balanse
+
+### Forbedringer — kalkulatorer
+- Vannkalkulator: kokefordampning, kornabsorpsjon (justerbar 0,5–1,2 L/kg), trub-tap og temperaturkrymping (4%) inkludert i pre-boil volum
+- Sukkerkalkulator: korrigerte utbyttefaktorer (sukrose 61 %, dextrose 56 %)
+- Alle volumfelter: maks 200 liter, presets 20/25/30/40/50/65/100 L
+- Maltmengde: maks 60 kg, presets opp til 25 kg
+
+### Forbedringer — ABV-kalkulator
+- Refraktometer fungerer nå korrekt i SG-modus — skriv inn SG direkte fra refraktometeret
+- Terrill-korreksjon brukes riktig uansett valgt enhet
+
+### Forbedringer — timer
+- Koketid: fritt valg mellom forhåndsvalg (30–90 min) og egendefinert tid (1–300 min)
+- Whirlpool-varighet: tilsvarende egendefinert valg (1–120 min)
+- Whirlpool er nå valgfri — toggle i setup-fasen
+- Whirlpool-varighet kan settes i setup-fasen (før koking starter)
+
+### Forbedringer — batch-logg
+- Ølstil og gjærstamme kan lagres per batch
+- Vises i batch-listen og detaljvisning
+
+### MQTT
+- Automatisk gjenkobling ved frakobling (10 sekunders forsinkelse)
+
+### Adaptivt ikon
+- Runde ikoner støttet på Android 8+ (mipmap-anydpi-v26)
+
+---
+
 ## 1.0.0 (2026-03-29) — Første utgivelse
 
 ### Kalkulatorer

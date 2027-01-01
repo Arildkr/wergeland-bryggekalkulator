@@ -17,13 +17,32 @@ class _IbuScreenState extends State<IbuScreen> {
     _HopAddition(name: 'Humle 1', grams: 30, aa: 10.0, minutes: 60),
   ];
 
-  double get _totalIbu => _hops.fold(0.0, (sum, h) => sum + ibuContribution(
+  // Whirlpool
+  bool _useWhirlpool = false;
+  double _wpTempC = 85.0;
+  double _wpStandMinutes = 20.0;
+  final List<_HopAddition> _wpHops = [];
+
+  double get _boilIbu => _hops.fold(0.0, (sum, h) => sum + ibuContribution(
         grams: h.grams,
         aa: h.aa,
         timeMins: h.minutes.toDouble(),
         wortSG: _wortSG,
         volumeLiters: _volumeL,
       ));
+
+  double get _wpIbu => _useWhirlpool
+      ? _wpHops.fold(0.0, (sum, h) => sum + whirlpoolIbu(
+            grams: h.grams,
+            aa: h.aa,
+            wortSG: _wortSG,
+            volumeLiters: _volumeL,
+            tempC: _wpTempC,
+            standMinutes: _wpStandMinutes,
+          ))
+      : 0.0;
+
+  double get _totalIbu => _boilIbu + _wpIbu;
 
   double get _buGu => _wortSG > 1.0
       ? _totalIbu / ((_wortSG - 1) * 1000)
@@ -44,6 +63,10 @@ class _IbuScreenState extends State<IbuScreen> {
                 ..clear()
                 ..add(_HopAddition(
                     name: 'Humle 1', grams: 30, aa: 10.0, minutes: 60));
+              _useWhirlpool = false;
+              _wpTempC = 85.0;
+              _wpStandMinutes = 20.0;
+              _wpHops.clear();
             }),
           ),
         ],
@@ -59,10 +82,10 @@ class _IbuScreenState extends State<IbuScreen> {
               value: _volumeL,
               step: 1.0,
               min: 5.0,
-              max: 100.0,
+              max: 200.0,
               unit: 'liter',
               decimals: 0,
-              presets: const [20, 25, 30, 40, 50, 60, 65],
+              presets: const [20, 25, 30, 40, 50, 65, 100],
               onChanged: (v) => setState(() => _volumeL = v),
             ),
             const SizedBox(height: 16),
@@ -133,6 +156,205 @@ class _IbuScreenState extends State<IbuScreen> {
                     onChanged: () => setState(() {}),
                   ),
                 )),
+            const SizedBox(height: 20),
+
+            // ── Whirlpool / Hop Stand ─────────────────────────────────────
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                    color: _useWhirlpool
+                        ? const Color(0xFF80CBC4).withValues(alpha: 0.4)
+                        : Colors.white10),
+              ),
+              child: Column(
+                children: [
+                  InkWell(
+                    borderRadius: _useWhirlpool
+                        ? const BorderRadius.vertical(top: Radius.circular(14))
+                        : BorderRadius.circular(14),
+                    onTap: () => setState(() {
+                      _useWhirlpool = !_useWhirlpool;
+                      if (_useWhirlpool && _wpHops.isEmpty) {
+                        _wpHops.add(_HopAddition(
+                            name: 'WP-humle 1', grams: 50, aa: 10.0, minutes: 0));
+                      }
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.water,
+                              color: Color(0xFF80CBC4), size: 16),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text('Whirlpool / Hop Stand',
+                                style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold)),
+                          ),
+                          Switch(
+                            value: _useWhirlpool,
+                            onChanged: (v) => setState(() {
+                              _useWhirlpool = v;
+                              if (v && _wpHops.isEmpty) {
+                                _wpHops.add(_HopAddition(
+                                    name: 'WP-humle 1',
+                                    grams: 50,
+                                    aa: 10.0,
+                                    minutes: 0));
+                              }
+                            }),
+                            activeColor: const Color(0xFF80CBC4),
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_useWhirlpool) ...[
+                    Divider(
+                        height: 1,
+                        color: const Color(0xFF80CBC4).withValues(alpha: 0.2)),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _WpParam(
+                                  label: 'TEMP °C',
+                                  value: _wpTempC,
+                                  step: 5,
+                                  min: 71,
+                                  max: 99,
+                                  decimals: 0,
+                                  onChanged: (v) =>
+                                      setState(() => _wpTempC = v),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _WpParam(
+                                  label: 'STAND (MIN)',
+                                  value: _wpStandMinutes,
+                                  step: 5,
+                                  min: 5,
+                                  max: 60,
+                                  decimals: 0,
+                                  onChanged: (v) =>
+                                      setState(() => _wpStandMinutes = v),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Effektiv kokfaktor: ${(whirlpoolTempFactor(_wpTempC) * 100).toStringAsFixed(0)}% '
+                            '→ ~${(_wpStandMinutes * whirlpoolTempFactor(_wpTempC)).toStringAsFixed(0)} eff. min',
+                            style: const TextStyle(
+                                color: Colors.white38, fontSize: 11),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              const Text('WP-TILSETNINGER',
+                                  style: TextStyle(
+                                      color: Colors.white38,
+                                      fontSize: 11,
+                                      letterSpacing: 1.2)),
+                              const Spacer(),
+                              GestureDetector(
+                                onTap: () => setState(() =>
+                                    _wpHops.add(_HopAddition(
+                                        name:
+                                            'WP-humle ${_wpHops.length + 1}',
+                                        grams: 30,
+                                        aa: 10.0,
+                                        minutes: 0))),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF80CBC4)
+                                        .withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Row(
+                                    children: [
+                                      Icon(Icons.add,
+                                          size: 14,
+                                          color: Color(0xFF80CBC4)),
+                                      SizedBox(width: 4),
+                                      Text('Legg til',
+                                          style: TextStyle(
+                                              color: Color(0xFF80CBC4),
+                                              fontSize: 12)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          ..._wpHops.asMap().entries.map((e) => Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _WpHopRow(
+                                  hop: e.value,
+                                  ibu: whirlpoolIbu(
+                                    grams: e.value.grams,
+                                    aa: e.value.aa,
+                                    wortSG: _wortSG,
+                                    volumeLiters: _volumeL,
+                                    tempC: _wpTempC,
+                                    standMinutes: _wpStandMinutes,
+                                  ),
+                                  canDelete: _wpHops.length > 1,
+                                  onDelete: () => setState(
+                                      () => _wpHops.removeAt(e.key)),
+                                  onChanged: () => setState(() {}),
+                                ),
+                              )),
+                          if (_wpIbu > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF80CBC4)
+                                    .withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Whirlpool IBU:',
+                                      style: TextStyle(
+                                          color: Colors.white54,
+                                          fontSize: 13)),
+                                  Text(
+                                    '+${_wpIbu.toStringAsFixed(1)} IBU',
+                                    style: const TextStyle(
+                                        color: Color(0xFF80CBC4),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
             const SizedBox(height: 16),
 
             // Resultat
@@ -207,6 +429,215 @@ class _IbuScreenState extends State<IbuScreen> {
     if (buGu < 0.6) return 'Balansert';
     if (buGu < 0.8) return 'Tørr, bitter';
     return 'Svært tørr og bitter';
+  }
+}
+
+// ── Whirlpool-param mini-kontroll ─────────────────────────────────────────────
+
+class _WpParam extends StatelessWidget {
+  final String label;
+  final double value;
+  final double step;
+  final double min;
+  final double max;
+  final int decimals;
+  final ValueChanged<double> onChanged;
+
+  const _WpParam({
+    required this.label,
+    required this.value,
+    required this.step,
+    required this.min,
+    required this.max,
+    required this.decimals,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white38, fontSize: 10, letterSpacing: 0.5)),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              GestureDetector(
+                onTap: () {
+                  final v = (value - step).clamp(min, max);
+                  if (v != value) onChanged(v);
+                },
+                child: const Icon(Icons.remove, size: 16, color: Colors.white38),
+              ),
+              Text(
+                decimals == 0
+                    ? value.toInt().toString()
+                    : value.toStringAsFixed(decimals),
+                style: const TextStyle(
+                    color: Color(0xFF80CBC4),
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold),
+              ),
+              GestureDetector(
+                onTap: () {
+                  final v = (value + step).clamp(min, max);
+                  if (v != value) onChanged(v);
+                },
+                child: const Icon(Icons.add, size: 16, color: Colors.white38),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Whirlpool hop-rad ─────────────────────────────────────────────────────────
+
+class _WpHopRow extends StatelessWidget {
+  final _HopAddition hop;
+  final double ibu;
+  final bool canDelete;
+  final VoidCallback onDelete;
+  final VoidCallback onChanged;
+
+  const _WpHopRow({
+    required this.hop,
+    required this.ibu,
+    required this.canDelete,
+    required this.onDelete,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.water, size: 13, color: Color(0xFF80CBC4)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => _rename(context),
+                  child: Row(
+                    children: [
+                      Text(hop.name,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.edit_outlined,
+                          size: 10, color: Colors.white24),
+                    ],
+                  ),
+                ),
+              ),
+              Text('${ibu.toStringAsFixed(1)} IBU',
+                  style: const TextStyle(
+                      color: Color(0xFF80CBC4),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold)),
+              if (canDelete) ...[
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: onDelete,
+                  child: const Icon(Icons.close, size: 15, color: Colors.white24),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _MiniStepper(
+                  label: 'GRAM',
+                  value: hop.grams,
+                  step: 5,
+                  min: 1,
+                  max: 500,
+                  decimals: 0,
+                  onChanged: (v) {
+                    hop.grams = v;
+                    onChanged();
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MiniStepper(
+                  label: 'AA %',
+                  value: hop.aa,
+                  step: 0.5,
+                  min: 1.0,
+                  max: 25.0,
+                  decimals: 1,
+                  onChanged: (v) {
+                    hop.aa = v;
+                    onChanged();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _rename(BuildContext context) {
+    final ctrl = TextEditingController(text: hop.name);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Navn på humle',
+            style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            contentPadding:
+                EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Avbryt',
+                style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (ctrl.text.trim().isNotEmpty) {
+                hop.name = ctrl.text.trim();
+                onChanged();
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

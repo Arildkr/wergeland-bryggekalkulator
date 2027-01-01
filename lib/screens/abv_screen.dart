@@ -52,10 +52,11 @@ class _AbvScreenState extends State<AbvScreen> {
     double ogSG, fgSG;
 
     if (_useRefractometer) {
-      // OG og FG er alltid lagret som Brix når refraktometer er aktivt
-      // (verdiene ble allerede konvertert da refraktometer ble skrudd på).
-      final ogBrix = _og;
-      final fgBrix = _fg;
+      // Konverter til Brix for Terrill-formelen, uansett hvilken enhet brukeren har valgt.
+      // SG-refraktometre viser SG direkte → konverter til Brix via sgToPlato.
+      // Plato-modus: verdiene er allerede i Brix/Plato.
+      final ogBrix = isSG ? sgToPlato(_og) : _og;
+      final fgBrix = isSG ? sgToPlato(_fg) : _fg;
       ogSG = brixToSG(ogBrix);
       fgSG = refractometerFGtoSG(ogBrix, fgBrix);
       setState(() => _correctedFgSG = fgSG);
@@ -181,8 +182,7 @@ class _AbvScreenState extends State<AbvScreen> {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
     final isSG = settings.isSG;
-    // Refraktometer bruker alltid Brix/Plato-skala
-    final drumIsSG = _useRefractometer ? false : isSG;
+    final drumIsSG = isSG;
 
     return Scaffold(
       appBar: AppBar(
@@ -216,18 +216,6 @@ class _AbvScreenState extends State<AbvScreen> {
                   onChanged: (v) {
                     setState(() {
                       _useRefractometer = v;
-                      // Reset til fornuftige Brix-verdier ved bytte
-                      if (v) {
-                        _og = isSG ? sgToPlato(_og) : _og;
-                        _fg = isSG ? sgToPlato(_fg) : _fg;
-                      } else {
-                        _og = isSG
-                            ? platoToSG(_og)
-                            : _og;
-                        _fg = isSG
-                            ? platoToSG(_fg)
-                            : _fg;
-                      }
                       _correctedFgSG = null;
                     });
                     _calculate();
@@ -239,14 +227,16 @@ class _AbvScreenState extends State<AbvScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
-                  children: const [
-                    Icon(Icons.info_outline,
+                  children: [
+                    const Icon(Icons.info_outline,
                         size: 13, color: Colors.white30),
-                    SizedBox(width: 6),
+                    const SizedBox(width: 6),
                     Text(
-                      'Begge verdier i Brix — FG korrigeres automatisk',
-                      style:
-                          TextStyle(color: Colors.white30, fontSize: 12),
+                      isSG
+                          ? 'Avles refraktometeret i SG — FG korrigeres automatisk'
+                          : 'Avles refraktometeret i Brix/°Plato — FG korrigeres automatisk',
+                      style: const TextStyle(
+                          color: Colors.white30, fontSize: 12),
                     ),
                   ],
                 ),
@@ -257,7 +247,7 @@ class _AbvScreenState extends State<AbvScreen> {
               label: 'ORIGINAL GRAVITY (OG)',
               initialValue: _og,
               isSG: drumIsSG,
-              unitLabel: _useRefractometer ? 'Brix' : null,
+              unitLabel: null,
               onChanged: (v) {
                 _og = v;
                 _calculate();
@@ -271,7 +261,7 @@ class _AbvScreenState extends State<AbvScreen> {
                   : 'FINAL GRAVITY (FG)',
               initialValue: _fg,
               isSG: drumIsSG,
-              unitLabel: _useRefractometer ? 'Brix' : null,
+              unitLabel: null,
               onChanged: (v) {
                 _fg = v;
                 _calculate();
@@ -291,11 +281,13 @@ class _AbvScreenState extends State<AbvScreen> {
                     const Icon(Icons.auto_fix_high,
                         size: 14, color: AppTheme.amber),
                     const SizedBox(width: 8),
-                    Text(
-                      'Korrigert FG: ${_correctedFgSG!.toStringAsFixed(3)} SG  '
-                      '(${sgToPlato(_correctedFgSG!).toStringAsFixed(1)} °P)',
-                      style: const TextStyle(
-                          color: AppTheme.amber, fontSize: 13),
+                    Flexible(
+                      child: Text(
+                        'Korrigert FG: ${_correctedFgSG!.toStringAsFixed(3)} SG'
+                        '  (${sgToPlato(_correctedFgSG!).toStringAsFixed(1)} °P)',
+                        style: const TextStyle(
+                            color: AppTheme.amber, fontSize: 13),
+                      ),
                     ),
                   ],
                 ),

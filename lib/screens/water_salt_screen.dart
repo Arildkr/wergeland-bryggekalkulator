@@ -1,0 +1,693 @@
+import 'package:flutter/material.dart';
+import '../theme.dart';
+import '../utils/calculations.dart';
+import '../widgets/stepper_input.dart';
+
+// Målprofil per ølstil (Ca, Mg, Na, Cl, SO4, HCO3) — alle i mg/L (ppm)
+class _StyleTarget {
+  final String name;
+  final String description;
+  final int ca, mg, na, cl, so4, hco3;
+
+  const _StyleTarget({
+    required this.name,
+    required this.description,
+    required this.ca,
+    required this.mg,
+    required this.na,
+    required this.cl,
+    required this.so4,
+    required this.hco3,
+  });
+}
+
+const _styles = [
+  _StyleTarget(
+    name: 'NEIPA / Hazy',
+    description: 'Myk, juicy — høy Cl, lav SO₄',
+    ca: 75, mg: 5, na: 15, cl: 100, so4: 50, hco3: 50,
+  ),
+  _StyleTarget(
+    name: 'IPA / Bitter',
+    description: 'Tørr, bitter — høy SO₄',
+    ca: 100, mg: 10, na: 10, cl: 50, so4: 200, hco3: 50,
+  ),
+  _StyleTarget(
+    name: 'Pale Ale',
+    description: 'Balansert, lett bitter',
+    ca: 75, mg: 10, na: 10, cl: 50, so4: 150, hco3: 50,
+  ),
+  _StyleTarget(
+    name: 'Lager / Pilsner',
+    description: 'Ren, lett — lave ioner',
+    ca: 50, mg: 5, na: 5, cl: 25, so4: 30, hco3: 50,
+  ),
+  _StyleTarget(
+    name: 'Belgisk ale',
+    description: 'Balansert, lett mineral',
+    ca: 80, mg: 15, na: 20, cl: 60, so4: 100, hco3: 100,
+  ),
+  _StyleTarget(
+    name: 'Stout / Porter',
+    description: 'Mørk, rund — lav sulfat',
+    ca: 100, mg: 10, na: 20, cl: 60, so4: 60, hco3: 150,
+  ),
+];
+
+class WaterSaltScreen extends StatefulWidget {
+  const WaterSaltScreen({super.key});
+
+  @override
+  State<WaterSaltScreen> createState() => _WaterSaltScreenState();
+}
+
+class _WaterSaltScreenState extends State<WaterSaltScreen> {
+  int _selectedStyle = 0;
+  double _volumeL = 20.0;
+  bool _showManual = false;
+
+  // Beregner anbefalte saltmengder fra målprofil (forutsetter RO/destillert vann)
+  // SO4 dekkes av gips, Cl dekkes av CaCl2, Mg av MgSO4, HCO3 av NaHCO3
+  // Strategi: SO4_target = gips + mgso4, Cl_target = cacl2
+  _SaltRecipe _recipe(double vol, _StyleTarget t) {
+    // Bruk CaCl2 for å treffe Cl-mål
+    final cacl2 = (t.cl * vol) / 482.3;
+    // Ca fra CaCl2
+    final caFromCacl2 = cacl2 * 272.6 / vol;
+    // Resterende Ca behov → gips
+    final caNeeded = (t.ca - caFromCacl2).clamp(0.0, 9999.0);
+    // Gips for resterende Ca (gir også SO4)
+    final gypsum = (caNeeded * vol) / 232.8;
+    // Sjekk SO4 vi får fra gips
+    final so4FromGypsum = gypsum * 558.0 / vol;
+    // Hvis vi trenger mer SO4, bruk MgSO4 (men pass på Mg < 20 ppm)
+    final so4Remaining = (t.so4 - so4FromGypsum).clamp(0.0, 9999.0);
+    final mgso4FromSo4 = (so4Remaining * vol) / 389.8;
+    // Begrens mgso4 slik at Mg ikke overstiger 20 ppm
+    final maxMgso4 = (20.0 * vol) / 98.6;
+    final mgso4 = mgso4FromSo4.clamp(0.0, maxMgso4);
+    // NaHCO3 for HCO3
+    final nahco3 = (t.hco3 * vol) / 726.3;
+
+    return _SaltRecipe(
+      gypsumG: _round(gypsum),
+      cacl2G: _round(cacl2),
+      mgso4G: _round(mgso4),
+      nahco3G: _round(nahco3),
+    );
+  }
+
+  double _round(double v) => (v * 2).round() / 2.0; // rund til nærmeste 0.5g
+
+  // Manuelle overrides (null = bruk anbefalt)
+  double? _manGypsumG, _manCacl2G, _manMgso4G, _manNahco3G;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _styles[_selectedStyle];
+    final rec = _recipe(_volumeL, style);
+
+    final gypsumG = _manGypsumG ?? rec.gypsumG;
+    final cacl2G  = _manCacl2G  ?? rec.cacl2G;
+    final mgso4G  = _manMgso4G  ?? rec.mgso4G;
+    final nahco3G = _manNahco3G ?? rec.nahco3G;
+
+    final profile = calcWaterProfile(
+      volumeL: _volumeL,
+      gypsumG: gypsumG,
+      cacl2G: cacl2G,
+      mgso4G: mgso4G,
+      nahco3G: nahco3G,
+    );
+    final so4cl = profile.cl > 0 ? profile.so4 / profile.cl : (profile.so4 > 0 ? 99.0 : 0.0);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Vannjustering'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () => setState(() {
+              _volumeL = 20.0;
+              _selectedStyle = 0;
+              _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
+              _showManual = false;
+            }),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // ── Ølstil-velger ───────────────────────────────────────────
+            const Text('ØLSTIL',
+                style: TextStyle(
+                    color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(_styles.length, (i) {
+                final sel = i == _selectedStyle;
+                return GestureDetector(
+                  onTap: () => setState(() {
+                    _selectedStyle = i;
+                    _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
+                  }),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: sel ? AppTheme.amber : AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: sel
+                              ? AppTheme.amber
+                              : Colors.white12),
+                    ),
+                    child: Text(
+                      _styles[i].name,
+                      style: TextStyle(
+                        color: sel ? Colors.black87 : Colors.white60,
+                        fontWeight:
+                            sel ? FontWeight.bold : FontWeight.normal,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              style.description,
+              style: const TextStyle(color: Colors.white38, fontSize: 12),
+            ),
+            const SizedBox(height: 20),
+
+            // ── Volum ───────────────────────────────────────────────────
+            StepperInput(
+              label: 'VANNVOLUM',
+              value: _volumeL,
+              step: 1.0,
+              min: 1.0,
+              max: 200.0,
+              unit: 'liter',
+              decimals: 0,
+              presets: const [10, 20, 25, 30, 40, 50, 65, 100],
+              onChanged: (v) => setState(() {
+                _volumeL = v;
+                _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
+              }),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline, size: 13, color: Colors.white30),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Beregnet fra RO/destillert vann (nullpunkt). Tilpass for vanlig springvann under.',
+                      style: TextStyle(color: Colors.white38, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // ── Anbefalt oppskrift ──────────────────────────────────────
+            const Text('ANBEFALT SALTTILSETNING',
+                style: TextStyle(
+                    color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+            const SizedBox(height: 12),
+            _RecipeCard(recipe: rec, actual: _SaltRecipe(
+              gypsumG: gypsumG,
+              cacl2G: cacl2G,
+              mgso4G: mgso4G,
+              nahco3G: nahco3G,
+            )),
+            const SizedBox(height: 16),
+
+            // ── Ioneprofil ──────────────────────────────────────────────
+            _IonResult(
+              profile: profile,
+              target: style,
+              so4clRatio: so4cl,
+            ),
+            const SizedBox(height: 16),
+
+            // ── Manuell justering ───────────────────────────────────────
+            GestureDetector(
+              onTap: () => setState(() => _showManual = !_showManual),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceVariant,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.tune,
+                        size: 15, color: Colors.white38),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Juster saltmengder manuelt',
+                          style: TextStyle(
+                              color: Colors.white54, fontSize: 13)),
+                    ),
+                    Icon(
+                        _showManual
+                            ? Icons.expand_less
+                            : Icons.expand_more,
+                        size: 16,
+                        color: Colors.white24),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeInOut,
+              child: _showManual
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Column(
+                        children: [
+                          _ManualSalt(
+                            label: 'Gips (CaSO₄·2H₂O)',
+                            note: 'Ca + SO₄ · bitter/tørr',
+                            color: const Color(0xFFFFB74D),
+                            value: gypsumG,
+                            recommended: rec.gypsumG,
+                            onChanged: (v) =>
+                                setState(() => _manGypsumG = v),
+                          ),
+                          const SizedBox(height: 8),
+                          _ManualSalt(
+                            label: 'Kalsiumklorid (CaCl₂·2H₂O)',
+                            note: 'Ca + Cl · myk/maltfokusert',
+                            color: const Color(0xFF80CBC4),
+                            value: cacl2G,
+                            recommended: rec.cacl2G,
+                            onChanged: (v) =>
+                                setState(() => _manCacl2G = v),
+                          ),
+                          const SizedBox(height: 8),
+                          _ManualSalt(
+                            label: 'Bittersalt (MgSO₄·7H₂O)',
+                            note: 'Mg + SO₄ · bruk sparsomt',
+                            color: const Color(0xFF81C784),
+                            value: mgso4G,
+                            recommended: rec.mgso4G,
+                            onChanged: (v) =>
+                                setState(() => _manMgso4G = v),
+                          ),
+                          const SizedBox(height: 8),
+                          _ManualSalt(
+                            label: 'Natronbikarbonat (NaHCO₃)',
+                            note: 'Na + HCO₃ · alkalitet for mørke øl',
+                            color: const Color(0xFFCE93D8),
+                            value: nahco3G,
+                            recommended: rec.nahco3G,
+                            onChanged: (v) =>
+                                setState(() => _manNahco3G = v),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Data-klasse for oppskrift ──────────────────────────────────────────────────
+
+class _SaltRecipe {
+  final double gypsumG, cacl2G, mgso4G, nahco3G;
+  const _SaltRecipe(
+      {required this.gypsumG,
+      required this.cacl2G,
+      required this.mgso4G,
+      required this.nahco3G});
+}
+
+// ── Oppskrift-kort ─────────────────────────────────────────────────────────────
+
+class _RecipeCard extends StatelessWidget {
+  final _SaltRecipe recipe;
+  final _SaltRecipe actual;
+  const _RecipeCard({required this.recipe, required this.actual});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: AppTheme.amber.withValues(alpha: 0.3), width: 1.5),
+      ),
+      child: Column(
+        children: [
+          _SaltRow(
+            label: 'Gips',
+            formula: 'CaSO₄·2H₂O',
+            grams: actual.gypsumG,
+            color: const Color(0xFFFFB74D),
+          ),
+          const SizedBox(height: 10),
+          _SaltRow(
+            label: 'Kalsiumklorid',
+            formula: 'CaCl₂·2H₂O',
+            grams: actual.cacl2G,
+            color: const Color(0xFF80CBC4),
+          ),
+          const SizedBox(height: 10),
+          _SaltRow(
+            label: 'Bittersalt',
+            formula: 'MgSO₄·7H₂O',
+            grams: actual.mgso4G,
+            color: const Color(0xFF81C784),
+          ),
+          const SizedBox(height: 10),
+          _SaltRow(
+            label: 'Natronbikarbonat',
+            formula: 'NaHCO₃',
+            grams: actual.nahco3G,
+            color: const Color(0xFFCE93D8),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SaltRow extends StatelessWidget {
+  final String label;
+  final String formula;
+  final double grams;
+  final Color color;
+
+  const _SaltRow({
+    required this.label,
+    required this.formula,
+    required this.grams,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: Colors.white70, fontSize: 13)),
+              Text(formula,
+                  style: const TextStyle(
+                      color: Colors.white30, fontSize: 10)),
+            ],
+          ),
+        ),
+        Text(
+          grams <= 0 ? '—' : '${grams.toStringAsFixed(1)} g',
+          style: TextStyle(
+            color: grams > 0 ? color : Colors.white24,
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Ioneprofil-resultat ────────────────────────────────────────────────────────
+
+class _IonResult extends StatelessWidget {
+  final WaterProfile profile;
+  final _StyleTarget target;
+  final double so4clRatio;
+
+  const _IonResult(
+      {required this.profile,
+      required this.target,
+      required this.so4clRatio});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = profile;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: const Color(0xFF4FC3F7).withValues(alpha: 0.3),
+            width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('IONEPROFIL (mg/L)',
+              style: TextStyle(
+                  color: Colors.white38, fontSize: 11, letterSpacing: 1.5)),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _IonChip('Ca²⁺', p.ca, target.ca.toDouble()),
+              const SizedBox(width: 8),
+              _IonChip('Mg²⁺', p.mg, target.mg.toDouble()),
+              const SizedBox(width: 8),
+              _IonChip('Na⁺', p.na, target.na.toDouble()),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _IonChip('Cl⁻', p.cl, target.cl.toDouble()),
+              const SizedBox(width: 8),
+              _IonChip('SO₄²⁻', p.so4, target.so4.toDouble()),
+              const SizedBox(width: 8),
+              _IonChip('HCO₃⁻', p.hco3, target.hco3.toDouble()),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceVariant,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('SO₄ : Cl balanse',
+                          style: TextStyle(
+                              color: Colors.white38, fontSize: 11)),
+                      Text(
+                        so4clRatio == 0
+                            ? '—'
+                            : so4clRatio > 90
+                                ? 'Kun SO₄'
+                                : '${so4clRatio.toStringAsFixed(1)} : 1',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  _balanceDesc(so4clRatio),
+                  style: TextStyle(
+                      color: _balanceColor(so4clRatio),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _balanceDesc(double r) {
+    if (r == 0) return '—';
+    if (r < 0.5) return 'Meget maltfokusert';
+    if (r < 0.9) return 'Maltfokusert';
+    if (r < 1.1) return 'Balansert';
+    if (r < 2.0) return 'Bitter/tørr';
+    return 'Meget bitter';
+  }
+
+  Color _balanceColor(double r) {
+    if (r == 0) return Colors.white24;
+    if (r < 0.9) return const Color(0xFF80CBC4);
+    if (r < 1.1) return const Color(0xFF81C784);
+    return const Color(0xFFFFB74D);
+  }
+}
+
+class _IonChip extends StatelessWidget {
+  final String label;
+  final double value;
+  final double target;
+
+  const _IonChip(this.label, this.value, this.target);
+
+  @override
+  Widget build(BuildContext context) {
+    // Grønn om innenfor ±30% av target, oransje om over dobbelt
+    final diff = target > 0 ? (value - target).abs() / target : 0.0;
+    final color = diff < 0.3
+        ? const Color(0xFF81C784)
+        : diff < 0.6
+            ? const Color(0xFFFFB74D)
+            : Colors.red[300]!;
+
+    return Expanded(
+      child: Container(
+        padding:
+            const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceVariant,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(label,
+                style:
+                    const TextStyle(color: Colors.white38, fontSize: 10)),
+            const SizedBox(height: 3),
+            Text(
+              value.toStringAsFixed(0),
+              style: TextStyle(
+                  color: color,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold),
+            ),
+            Text('/ ${target.toStringAsFixed(0)}',
+                style: const TextStyle(
+                    color: Colors.white24, fontSize: 9)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Manuell salt-justering ─────────────────────────────────────────────────────
+
+class _ManualSalt extends StatelessWidget {
+  final String label;
+  final String note;
+  final Color color;
+  final double value;
+  final double recommended;
+  final ValueChanged<double> onChanged;
+
+  const _ManualSalt({
+    required this.label,
+    required this.note,
+    required this.color,
+    required this.value,
+    required this.recommended,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding:
+          const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration:
+                BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold)),
+                Text(note,
+                    style: const TextStyle(
+                        color: Colors.white30, fontSize: 10)),
+              ],
+            ),
+          ),
+          Row(
+            children: [
+              GestureDetector(
+                onTap: () => onChanged((value - 0.5).clamp(0.0, 30.0)),
+                child: const Icon(Icons.remove,
+                    size: 18, color: Colors.white38),
+              ),
+              SizedBox(
+                width: 52,
+                child: Text(
+                  '${value.toStringAsFixed(1)} g',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: color,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold),
+                ),
+              ),
+              GestureDetector(
+                onTap: () => onChanged((value + 0.5).clamp(0.0, 30.0)),
+                child: const Icon(Icons.add,
+                    size: 18, color: Colors.white38),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

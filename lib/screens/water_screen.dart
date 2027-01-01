@@ -16,14 +16,17 @@ class _WaterScreenState extends State<WaterScreen> {
   double _ratio = 2.5;
   double _evapL = 3.0;
   double _absorptionPerKg = 0.8;
+  double _trubL = 1.5;
 
   double get _mashL => mashWater(_maltKg, ratio: _ratio);
   double get _spargeL => spargeWater(_batchL, _maltKg,
       ratio: _ratio,
       absorptionPerKg: _absorptionPerKg,
-      evaporationLiters: _evapL);
+      evaporationLiters: _evapL,
+      trubLoss: _trubL);
   double get _totalL => _mashL + _spargeL;
-  double get _preBoilL => _batchL + _evapL;
+  // Pre-boil: kompenserer for ~4% krymping ved kjøling (vørter er varm i kjelen)
+  double get _preBoilL => (_batchL + _trubL) * 1.04 + _evapL;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +42,7 @@ class _WaterScreenState extends State<WaterScreen> {
               _ratio = 2.5;
               _evapL = 3.0;
               _absorptionPerKg = 0.8;
+              _trubL = 1.5;
             }),
           ),
         ],
@@ -53,10 +57,10 @@ class _WaterScreenState extends State<WaterScreen> {
               value: _maltKg,
               step: 0.5,
               min: 1.0,
-              max: 20.0,
+              max: 60.0,
               unit: 'kg',
               decimals: 1,
-              presets: const [5, 6, 7, 8, 10, 12, 14, 16],
+              presets: const [5, 6, 7, 8, 10, 12, 14, 16, 20, 25],
               onChanged: (v) => setState(() => _maltKg = v),
             ),
             const SizedBox(height: 16),
@@ -65,11 +69,23 @@ class _WaterScreenState extends State<WaterScreen> {
               value: _batchL,
               step: 1.0,
               min: 5.0,
-              max: 100.0,
+              max: 200.0,
               unit: 'liter',
               decimals: 0,
-              presets: const [20, 25, 30, 40, 50, 60, 65],
+              presets: const [20, 25, 30, 40, 50, 65, 100],
               onChanged: (v) => setState(() => _batchL = v),
+            ),
+            const SizedBox(height: 16),
+            StepperInput(
+              label: 'TRUB-TAP (kjel)',
+              value: _trubL,
+              step: 0.5,
+              min: 0.0,
+              max: 5.0,
+              unit: 'liter',
+              decimals: 1,
+              presets: const [0.5, 1, 1.5, 2, 3],
+              onChanged: (v) => setState(() => _trubL = v),
             ),
             const SizedBox(height: 16),
             StepperInput(
@@ -207,7 +223,7 @@ class _WaterScreenState extends State<WaterScreen> {
               label: 'Pre-boil volum',
               value: _preBoilL,
               icon: Icons.local_fire_department_outlined,
-              description: 'Forventet volum før kok starter',
+              description: 'Varm vørter i kjelen (inkl. 4% krymping)',
               color: const Color(0xFFFF8A65),
             ),
             const SizedBox(height: 12),

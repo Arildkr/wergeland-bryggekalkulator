@@ -75,18 +75,22 @@ double mashWater(double maltKg, {double ratio = 2.5}) {
 }
 
 /// Skyllevann i liter.
-/// batchLiters = ønsket volum i gjæringstank (etter kok).
-/// evaporationLiters = fordampning under kok (typisk 2–5 L/time).
+/// batchLiters = ønsket volum i gjæringstank (etter kok og kjøling).
+/// evaporationLiters = fordampning under kok.
+/// trubLoss = tap til humlerester og proteinutfelling i bunnen av kjelen.
+/// Krymping (~4%) ved kjøling er allerede innbakt i preBoilTarget.
 double spargeWater(
   double batchLiters,
   double maltKg, {
   double ratio = 2.5,
-  double absorptionPerKg = 1.0,
+  double absorptionPerKg = 0.8,
   double evaporationLiters = 0.0,
+  double trubLoss = 1.5,
 }) {
   final mash = mashWater(maltKg, ratio: ratio);
   final absorption = maltKg * absorptionPerKg;
-  final preBoilTarget = batchLiters + evaporationLiters;
+  // Pre-boil volum (varm vørter i kjelen): kompenserer for 4% krymping + trub-tap
+  final preBoilTarget = (batchLiters + trubLoss) * 1.04 + evaporationLiters;
   final sparge = preBoilTarget - mash + absorption;
   return sparge < 0 ? 0.0 : sparge;
 }
@@ -96,14 +100,16 @@ double totalWater(
   double batchLiters,
   double maltKg, {
   double ratio = 2.5,
-  double absorptionPerKg = 1.0,
+  double absorptionPerKg = 0.8,
   double evaporationLiters = 0.0,
+  double trubLoss = 1.5,
 }) {
   return mashWater(maltKg, ratio: ratio) +
       spargeWater(batchLiters, maltKg,
           ratio: ratio,
           absorptionPerKg: absorptionPerKg,
-          evaporationLiters: evaporationLiters);
+          evaporationLiters: evaporationLiters,
+          trubLoss: trubLoss);
 }
 
 // ─── Refraktometer ───────────────────────────────────────────────────────────
@@ -259,6 +265,85 @@ double primingDextroseGrams({
 }) {
   final needed = (targetVolumes - residualCO2(fermentTempC)).clamp(0.0, 10.0);
   return needed * batchLiters * 4.5;
+}
+
+// ─── Pitch rate ──────────────────────────────────────────────────────────────
+
+/// Nødvendige gjærceller i milliarder (B).
+/// pitchRate: 0.75 M/mL/°P for ale, 1.5 for lager, 0.35 for kveik
+double pitchCellsBillions(double ogSG, double volumeL,
+    {double pitchRate = 0.75}) {
+  final plato = sgToPlato(ogSG);
+  if (plato <= 0 || volumeL <= 0) return 0;
+  return plato * volumeL * 1000 * pitchRate / 1000;
+}
+
+// ─── Whirlpool / Hop Stand IBU ────────────────────────────────────────────────
+
+/// Temperatur-faktor for isomerisering under whirlpool (0–1).
+/// Basert på Malowicki & Shellhammer (2006) — eksponentiell Arrhenius-kinetikk.
+/// Raten faller eksponentielt, ikke lineært: 85°C ≈ 15%, 90°C ≈ 30%, 95°C ≈ 55%.
+/// Under 71°C: ingen praktisk isomerisering.
+double whirlpoolTempFactor(double tempC) {
+  if (tempC >= 99) return 1.0;
+  if (tempC < 71) return 0.0;
+  return exp(0.12 * (tempC - 99)).clamp(0.0, 1.0);
+}
+
+/// IBU-bidrag fra whirlpool/hop stand (Tinseth med temperaturjustert effektiv tid).
+double whirlpoolIbu({
+  required double grams,
+  required double aa,
+  required double wortSG,
+  required double volumeLiters,
+  required double tempC,
+  required double standMinutes,
+}) {
+  if (grams <= 0 || aa <= 0 || volumeLiters <= 0) return 0.0;
+  final effectiveMins = standMinutes * whirlpoolTempFactor(tempC);
+  if (effectiveMins < 1) return 0.0;
+  final util = hopUtilization(wortSG, effectiveMins);
+  return (aa / 100.0 * util * grams * 1000) / volumeLiters;
+}
+
+// ─── Vannjustering / saltprofil ───────────────────────────────────────────────
+
+class WaterProfile {
+  final double ca;   // kalsium mg/L
+  final double mg;   // magnesium mg/L
+  final double na;   // natrium mg/L
+  final double cl;   // klorid mg/L
+  final double so4;  // sulfat mg/L
+  final double hco3; // bikarbonat mg/L
+
+  const WaterProfile(
+      {this.ca = 0,
+      this.mg = 0,
+      this.na = 0,
+      this.cl = 0,
+      this.so4 = 0,
+      this.hco3 = 0});
+}
+
+/// Beregner ioneprofil fra saltmengder (gram) og volum (liter).
+/// Salter i hydratisert form (kjøpeform).
+/// CaSO4·2H2O (gips), CaCl2·2H2O, MgSO4·7H2O (bittersalt), NaHCO3 (natronbikarbonat)
+WaterProfile calcWaterProfile({
+  required double volumeL,
+  double gypsumG = 0,
+  double cacl2G = 0,
+  double mgso4G = 0,
+  double nahco3G = 0,
+}) {
+  if (volumeL <= 0) return const WaterProfile();
+  return WaterProfile(
+    ca:   (gypsumG * 232.8 + cacl2G * 272.6) / volumeL,
+    mg:   (mgso4G  * 98.6)                   / volumeL,
+    na:   (nahco3G * 273.7)                   / volumeL,
+    cl:   (cacl2G  * 482.3)                   / volumeL,
+    so4:  (gypsumG * 558.0 + mgso4G * 389.8) / volumeL,
+    hco3: (nahco3G * 726.3)                   / volumeL,
+  );
 }
 
 // ─── Enhetskonvertering ───────────────────────────────────────────────────────
