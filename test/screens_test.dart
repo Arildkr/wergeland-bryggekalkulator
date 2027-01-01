@@ -62,7 +62,7 @@ void main() {
 
   testWidgets('IBU-skjermen viser et realistisk tall', (tester) async {
     await show(tester, const IbuScreen());
-    expect(find.text('34.6'), findsOneWidget);
+    expect(find.text('35.6'), findsOneWidget);
   });
 
   testWidgets('skjermene fra 1.1 får plass på smal skjerm', (tester) async {
@@ -95,6 +95,48 @@ void main() {
     final tall = RegExp(r'[\d.]+');
     expect(double.parse(tall.firstMatch(fg())![0]!),
         closeTo(double.parse(tall.firstMatch(sg)![0]!), 0.0011));
+  });
+
+  testWidgets('tall kan skrives inn', (tester) async {
+    await show(tester, const IbuScreen());
+    Future<void> type(String shown, String text) async {
+      await tester.tap(find.text(shown).first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+
+    await type('1.050', '1,052');
+    expect(find.text('1.052'), findsOneWidget);
+    await type('1.052', '1063');
+    expect(find.text('1.063'), findsOneWidget);
+    await type('10.0', '12,7');
+    expect(find.text('12.7'), findsOneWidget);
+    // Utenfor området: feilmelding, og verdien står
+    await type('1.063', '5');
+    expect(find.textContaining('Skriv et tall fra 1,020'), findsOneWidget);
+    await tester.tap(find.text('Avbryt'));
+    await tester.pumpAndSettle();
+    expect(find.text('1.063'), findsOneWidget);
+  });
+
+  testWidgets('springvann endrer saltforslaget og huskes', (tester) async {
+    await show(tester, const WaterSaltScreen());
+    expect(find.text('4.0 g'), findsOneWidget); // kalsiumklorid
+    await tester.tap(find.textContaining('Vannet ditt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Klorid (Cl)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '150');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('4.0 g'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, const WaterSaltScreen());
+    await tester.pumpAndSettle();
+    expect(find.text('Vannet ditt: egne verdier'), findsOneWidget);
   });
 
   testWidgets('spritskjermen viser ny alkoholprosent', (tester) async {

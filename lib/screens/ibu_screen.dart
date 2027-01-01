@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
+import '../widgets/number_dialog.dart';
 import '../widgets/stepper_input.dart';
 
 class IbuScreen extends StatefulWidget {
@@ -12,7 +13,8 @@ class IbuScreen extends StatefulWidget {
 
 class _IbuScreenState extends State<IbuScreen> {
   double _volumeL = 20.0;
-  double _wortSG = 1.050;
+  double _ogSG = 1.050;
+  double _evapL = 3.0;
   final List<_HopAddition> _hops = [
     _HopAddition(name: 'Humle 1', grams: 30, aa: 10.0, minutes: 60),
   ];
@@ -23,11 +25,14 @@ class _IbuScreenState extends State<IbuScreen> {
   double _wpStandMinutes = 20.0;
   final List<_HopAddition> _wpHops = [];
 
+  double get _boilSG => averageBoilSG(
+      ogSG: _ogSG, postBoilLiters: _volumeL, evaporationLiters: _evapL);
+
   double get _boilIbu => _hops.fold(0.0, (sum, h) => sum + ibuContribution(
         grams: h.grams,
         aa: h.aa,
         timeMins: h.minutes.toDouble(),
-        wortSG: _wortSG,
+        wortSG: _boilSG,
         volumeLiters: _volumeL,
       ));
 
@@ -35,7 +40,7 @@ class _IbuScreenState extends State<IbuScreen> {
       ? _wpHops.fold(0.0, (sum, h) => sum + whirlpoolIbu(
             grams: h.grams,
             aa: h.aa,
-            wortSG: _wortSG,
+            wortSG: _ogSG,
             volumeLiters: _volumeL,
             tempC: _wpTempC,
             standMinutes: _wpStandMinutes,
@@ -44,8 +49,8 @@ class _IbuScreenState extends State<IbuScreen> {
 
   double get _totalIbu => _boilIbu + _wpIbu;
 
-  double get _buGu => _wortSG > 1.0
-      ? _totalIbu / ((_wortSG - 1) * 1000)
+  double get _buGu => _ogSG > 1.0
+      ? _totalIbu / ((_ogSG - 1) * 1000)
       : 0.0;
 
   @override
@@ -58,7 +63,8 @@ class _IbuScreenState extends State<IbuScreen> {
             icon: const Icon(Icons.refresh),
             onPressed: () => setState(() {
               _volumeL = 20.0;
-              _wortSG = 1.050;
+              _ogSG = 1.050;
+              _evapL = 3.0;
               _hops
                 ..clear()
                 ..add(_HopAddition(
@@ -78,7 +84,7 @@ class _IbuScreenState extends State<IbuScreen> {
           children: [
             // Vørterinnstillinger
             StepperInput(
-              label: 'KOKEVOLUM',
+              label: 'VOLUM ETTER KOK',
               value: _volumeL,
               step: 1.0,
               min: 5.0,
@@ -90,15 +96,27 @@ class _IbuScreenState extends State<IbuScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'PRE-BOIL SG',
-              value: _wortSG,
-              step: 0.005,
+              label: 'OG (etter kok)',
+              value: _ogSG,
+              step: 0.001,
               min: 1.020,
               max: 1.120,
               unit: 'SG',
               decimals: 3,
               presets: const [1.040, 1.050, 1.060, 1.070, 1.080],
-              onChanged: (v) => setState(() => _wortSG = v),
+              onChanged: (v) => setState(() => _ogSG = v),
+            ),
+            const SizedBox(height: 16),
+            StepperInput(
+              label: 'KOKEFORDAMPNING',
+              value: _evapL,
+              step: 0.5,
+              min: 0.0,
+              max: 15.0,
+              unit: 'liter',
+              decimals: 1,
+              presets: const [2, 3, 4, 5, 6, 8],
+              onChanged: (v) => setState(() => _evapL = v),
             ),
             const SizedBox(height: 24),
 
@@ -148,7 +166,7 @@ class _IbuScreenState extends State<IbuScreen> {
                       grams: e.value.grams,
                       aa: e.value.aa,
                       timeMins: e.value.minutes.toDouble(),
-                      wortSG: _wortSG,
+                      wortSG: _boilSG,
                       volumeLiters: _volumeL,
                     ),
                     canDelete: _hops.length > 1,
@@ -310,7 +328,7 @@ class _IbuScreenState extends State<IbuScreen> {
                                   ibu: whirlpoolIbu(
                                     grams: e.value.grams,
                                     aa: e.value.aa,
-                                    wortSG: _wortSG,
+                                    wortSG: _ogSG,
                                     volumeLiters: _volumeL,
                                     tempC: _wpTempC,
                                     standMinutes: _wpStandMinutes,
@@ -477,14 +495,29 @@ class _WpParam extends StatelessWidget {
                 },
                 child: const Icon(Icons.remove, size: 16, color: Colors.white38),
               ),
-              Text(
-                decimals == 0
-                    ? value.toInt().toString()
-                    : value.toStringAsFixed(decimals),
-                style: const TextStyle(
-                    color: Color(0xFF80CBC4),
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    final v = await askNumber(context,
+                        label: label,
+                        value: value,
+                        min: min,
+                        max: max,
+                        decimals: decimals);
+                    if (v != null) onChanged(v);
+                  },
+                  child: Text(
+                    decimals == 0
+                        ? value.toInt().toString()
+                        : value.toStringAsFixed(decimals),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Color(0xFF80CBC4),
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
               ),
               GestureDetector(
                 onTap: () {
@@ -863,14 +896,29 @@ class _MiniStepper extends StatelessWidget {
                 },
                 child: const Icon(Icons.remove, size: 16, color: Colors.white38),
               ),
-              Text(
-                decimals == 0
-                    ? value.toInt().toString()
-                    : value.toStringAsFixed(decimals),
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    final v = await askNumber(context,
+                        label: label,
+                        value: value,
+                        min: min,
+                        max: max,
+                        decimals: decimals);
+                    if (v != null) onChanged(v);
+                  },
+                  child: Text(
+                    decimals == 0
+                        ? value.toInt().toString()
+                        : value.toStringAsFixed(decimals),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
               ),
               GestureDetector(
                 onTap: () {

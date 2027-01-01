@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
+import '../widgets/number_dialog.dart';
 import '../widgets/stepper_input.dart';
 
-// Målprofil per ølstil (Ca, Mg, Na, Cl, SO4, HCO3) — alle i mg/L (ppm)
+// Målprofil per ølstil (Ca, Mg, Na, Cl, SO4, HCO3) — alle i mg/L (ppm).
+// Na og HCO3 er øvre grenser, unntatt HCO3 i mørke øl, der den er et mål.
 class _StyleTarget {
   final String name;
   final String description;
   final int ca, mg, na, cl, so4, hco3;
+
+  /// Mørkt malt gjør mesken sur, og da trengs natron. I lyse øl gjør det skade.
+  final bool darkMalt;
 
   const _StyleTarget({
     required this.name,
@@ -18,7 +24,17 @@ class _StyleTarget {
     required this.cl,
     required this.so4,
     required this.hco3,
+    this.darkMalt = false,
   });
+
+  WaterProfile get profile => WaterProfile(
+        ca: ca.toDouble(),
+        mg: mg.toDouble(),
+        na: na.toDouble(),
+        cl: cl.toDouble(),
+        so4: so4.toDouble(),
+        hco3: hco3.toDouble(),
+      );
 }
 
 const _styles = [
@@ -50,7 +66,7 @@ const _styles = [
   _StyleTarget(
     name: 'Stout / Porter',
     description: 'Mørk, rund — lav sulfat',
-    ca: 100, mg: 10, na: 20, cl: 60, so4: 60, hco3: 150,
+    ca: 100, mg: 10, na: 20, cl: 60, so4: 60, hco3: 150, darkMalt: true,
   ),
 ];
 
@@ -66,38 +82,57 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
   double _volumeL = 20.0;
   bool _showManual = false;
 
-  // Beregner anbefalte saltmengder fra målprofil (forutsetter RO/destillert vann)
-  // SO4 dekkes av gips, Cl dekkes av CaCl2, Mg av MgSO4, HCO3 av NaHCO3
-  // Strategi: SO4_target = gips + mgso4, Cl_target = cacl2
-  _SaltRecipe _recipe(double vol, _StyleTarget t) {
-    // Bruk CaCl2 for å treffe Cl-mål
-    final cacl2 = (t.cl * vol) / 482.3;
-    // Ca fra CaCl2
-    final caFromCacl2 = cacl2 * 272.6 / vol;
-    // Resterende Ca behov → gips
-    final caNeeded = (t.ca - caFromCacl2).clamp(0.0, 9999.0);
-    // Gips for resterende Ca (gir også SO4)
-    final gypsum = (caNeeded * vol) / 232.8;
-    // Sjekk SO4 vi får fra gips
-    final so4FromGypsum = gypsum * 558.0 / vol;
-    // Hvis vi trenger mer SO4, bruk MgSO4 (men pass på Mg < 20 ppm)
-    final so4Remaining = (t.so4 - so4FromGypsum).clamp(0.0, 9999.0);
-    final mgso4FromSo4 = (so4Remaining * vol) / 389.8;
-    // Begrens mgso4 slik at Mg ikke overstiger 20 ppm
-    final maxMgso4 = (20.0 * vol) / 98.6;
-    final mgso4 = mgso4FromSo4.clamp(0.0, maxMgso4);
-    // NaHCO3 for HCO3
-    final nahco3 = (t.hco3 * vol) / 726.3;
+  // Ditt eget vann i mg/L: Ca, Mg, Na, Cl, SO4, HCO3. Bare nuller = RO-vann.
+  static const _prefsKey = 'source_water';
+  List<double> _tap = List.filled(6, 0.0);
+  bool _showSource = false;
 
-    return _SaltRecipe(
-      gypsumG: _round(gypsum),
-      cacl2G: _round(cacl2),
-      mgso4G: _round(mgso4),
-      nahco3G: _round(nahco3),
-    );
+  WaterProfile get _source => WaterProfile(
+      ca: _tap[0],
+      mg: _tap[1],
+      na: _tap[2],
+      cl: _tap[3],
+      so4: _tap[4],
+      hco3: _tap[5]);
+
+  bool get _isRo => _tap.every((v) => v == 0);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSource();
   }
 
-  double _round(double v) => (v * 2).round() / 2.0; // rund til nærmeste 0.5g
+  Future<void> _loadSource() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(_prefsKey);
+    if (saved == null || saved.length != 6 || !mounted) return;
+    setState(() =>
+        _tap = [for (final s in saved) double.tryParse(s) ?? 0.0]);
+  }
+
+  Future<void> _setSource(List<double> tap) async {
+    setState(() {
+      _tap = tap;
+      _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_prefsKey, [for (final v in tap) '$v']);
+  }
+
+  _SaltRecipe _recipe(double vol, _StyleTarget t) {
+    final r = saltRecipe(
+        volumeL: vol,
+        target: t.profile,
+        source: _source,
+        useBicarbonate: t.darkMalt);
+    return _SaltRecipe(
+      gypsumG: r.gypsumG,
+      cacl2G: r.cacl2G,
+      mgso4G: r.mgso4G,
+      nahco3G: r.nahco3G,
+    );
+  }
 
   // Manuelle overrides (null = bruk anbefalt)
   double? _manGypsumG, _manCacl2G, _manMgso4G, _manNahco3G;
@@ -118,6 +153,7 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
       cacl2G: cacl2G,
       mgso4G: mgso4G,
       nahco3G: nahco3G,
+      source: _source,
     );
     final so4cl = profile.cl > 0 ? profile.so4 / profile.cl : (profile.so4 > 0 ? 99.0 : 0.0);
 
@@ -204,25 +240,21 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
               }),
             ),
             const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceVariant,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.info_outline, size: 13, color: Colors.white30),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Beregnet fra RO/destillert vann (nullpunkt). Tilpass for vanlig springvann under.',
-                      style: TextStyle(color: Colors.white38, fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
+            _SourceWater(
+              values: _tap,
+              isRo: _isRo,
+              open: _showSource,
+              onToggle: () => setState(() => _showSource = !_showSource),
+              onChanged: _setSource,
             ),
+            if (_source.hco3 > style.hco3 * 1.3) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Vannet ditt har mer bikarbonat enn stilen bør ha. Bland det med '
+                'RO-vann, eller senk pH i mesken med melkesyre.',
+                style: TextStyle(color: Color(0xFFFFB74D), fontSize: 12),
+              ),
+            ],
             const SizedBox(height: 24),
 
             // ── Anbefalt oppskrift ──────────────────────────────────────
@@ -330,6 +362,123 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+const _maxSaltG = 200.0; // 200 liter kan kreve langt over 30 g
+
+// ── Eget vann ──────────────────────────────────────────────────────────────────
+
+class _SourceWater extends StatelessWidget {
+  final List<double> values;
+  final bool isRo;
+  final bool open;
+  final VoidCallback onToggle;
+  final ValueChanged<List<double>> onChanged;
+
+  const _SourceWater({
+    required this.values,
+    required this.isRo,
+    required this.open,
+    required this.onToggle,
+    required this.onChanged,
+  });
+
+  static const _names = [
+    'Kalsium (Ca)',
+    'Magnesium (Mg)',
+    'Natrium (Na)',
+    'Klorid (Cl)',
+    'Sulfat (SO₄)',
+    'Bikarbonat (HCO₃)',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onToggle,
+            child: Row(
+              children: [
+                const Icon(Icons.water_drop_outlined,
+                    size: 15, color: Color(0xFF4FC3F7)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isRo
+                        ? 'Vannet ditt: RO/destillert'
+                        : 'Vannet ditt: egne verdier',
+                    style:
+                        const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ),
+                Icon(open ? Icons.expand_less : Icons.expand_more,
+                    size: 16, color: Colors.white38),
+              ],
+            ),
+          ),
+          if (open) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'Bruker du springvann, fyll inn tallene i mg/L fra vannverkets '
+              'analyse. Alkalitet i mmol/L ganger 61 gir bikarbonat.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            for (var i = 0; i < 6; i++)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () async {
+                  final v = await askNumber(context,
+                      label: _names[i],
+                      value: values[i],
+                      min: 0,
+                      max: 1000,
+                      decimals: 1,
+                      unit: 'mg/L');
+                  if (v != null) onChanged([...values]..[i] = v);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(_names[i],
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 13)),
+                      ),
+                      Text('${values[i].toStringAsFixed(1)} mg/L',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.edit_outlined,
+                          size: 12, color: Colors.white30),
+                    ],
+                  ),
+                ),
+              ),
+            if (!isRo)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => onChanged(List.filled(6, 0.0)),
+                  child: const Text('Bruk RO-vann'),
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }
@@ -484,7 +633,7 @@ class _IonResult extends StatelessWidget {
               const SizedBox(width: 8),
               _IonChip('Mg²⁺', p.mg, target.mg.toDouble()),
               const SizedBox(width: 8),
-              _IonChip('Na⁺', p.na, target.na.toDouble()),
+              _IonChip('Na⁺', p.na, target.na.toDouble(), isMax: true),
             ],
           ),
           const SizedBox(height: 8),
@@ -494,7 +643,8 @@ class _IonResult extends StatelessWidget {
               const SizedBox(width: 8),
               _IonChip('SO₄²⁻', p.so4, target.so4.toDouble()),
               const SizedBox(width: 8),
-              _IonChip('HCO₃⁻', p.hco3, target.hco3.toDouble()),
+              _IonChip('HCO₃⁻', p.hco3, target.hco3.toDouble(),
+                  isMax: !target.darkMalt),
             ],
           ),
           const SizedBox(height: 12),
@@ -564,13 +714,16 @@ class _IonChip extends StatelessWidget {
   final String label;
   final double value;
   final double target;
+  final bool isMax; // målet er en øvre grense
 
-  const _IonChip(this.label, this.value, this.target);
+  const _IonChip(this.label, this.value, this.target, {this.isMax = false});
 
   @override
   Widget build(BuildContext context) {
     // Grønn om innenfor ±30% av target, oransje om over dobbelt
-    final diff = target > 0 ? (value - target).abs() / target : 0.0;
+    final diff = target <= 0 || (isMax && value <= target)
+        ? 0.0
+        : (value - target).abs() / target;
     final color = diff < 0.3
         ? const Color(0xFF81C784)
         : diff < 0.6
@@ -598,7 +751,7 @@ class _IonChip extends StatelessWidget {
                   fontSize: 16,
                   fontWeight: FontWeight.bold),
             ),
-            Text('/ ${target.toStringAsFixed(0)}',
+            Text('${isMax ? 'maks' : '/'} ${target.toStringAsFixed(0)}',
                 style: const TextStyle(
                     color: Colors.white24, fontSize: 9)),
           ],
@@ -664,23 +817,36 @@ class _ManualSalt extends StatelessWidget {
           Row(
             children: [
               GestureDetector(
-                onTap: () => onChanged((value - 0.5).clamp(0.0, 30.0)),
+                onTap: () => onChanged((value - 0.5).clamp(0.0, _maxSaltG)),
                 child: const Icon(Icons.remove,
                     size: 18, color: Colors.white38),
               ),
               SizedBox(
                 width: 52,
-                child: Text(
-                  '${value.toStringAsFixed(1)} g',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: color,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    final v = await askNumber(context,
+                        label: label,
+                        value: value,
+                        min: 0,
+                        max: _maxSaltG,
+                        decimals: 1,
+                        unit: 'g');
+                    if (v != null) onChanged(v);
+                  },
+                  child: Text(
+                    '${value.toStringAsFixed(1)} g',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
               GestureDetector(
-                onTap: () => onChanged((value + 0.5).clamp(0.0, 30.0)),
+                onTap: () => onChanged((value + 0.5).clamp(0.0, _maxSaltG)),
                 child: const Icon(Icons.add,
                     size: 18, color: Colors.white38),
               ),

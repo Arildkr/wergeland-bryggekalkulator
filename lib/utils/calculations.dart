@@ -209,7 +209,8 @@ double hopUtilization(double wortSG, double timeMins) {
 
 /// IBU-bidrag fra én humletilsetning.
 /// grams = humlevekt (g), aa = alfasyre (0–100), timeMins = tid i kok,
-/// wortSG = pre-boil SG, volumeLiters = kokvolumet.
+/// wortSG = snittet under koking ([averageBoilSG]),
+/// volumeLiters = volumet etter kok.
 double ibuContribution({
   required double grams,
   required double aa,
@@ -221,6 +222,19 @@ double ibuContribution({
   final u = hopUtilization(wortSG, timeMins);
   // gram * 1000 = mg, og IBU = mg isomerisert alfasyre per liter
   return (aa / 100) * u * grams * 1000 / volumeLiters;
+}
+
+/// Snittet av SG ved kokestart og kokeslutt, som Tinseth-formelen skal ha.
+/// Ekstrakten er den samme hele veien, så SG før kok følger av fordampningen.
+double averageBoilSG({
+  required double ogSG,
+  required double postBoilLiters,
+  required double evaporationLiters,
+}) {
+  if (postBoilLiters <= 0) return ogSG;
+  final preBoil =
+      (ogSG - 1) * postBoilLiters / (postBoilLiters + evaporationLiters);
+  return 1 + (preBoil + (ogSG - 1)) / 2;
 }
 
 // ─── Karbonering ─────────────────────────────────────────────────────────────
@@ -338,7 +352,41 @@ class WaterProfile {
       this.hco3 = 0});
 }
 
-/// Beregner ioneprofil fra saltmengder (gram) og volum (liter).
+/// Saltmengder (gram) som løfter [source] mot [target].
+/// Cl dekkes av CaCl2, resten av Ca av gips og resten av SO4 av bittersalt.
+/// Natron hever pH i mesken og brukes bare når [useBicarbonate] er satt.
+({double gypsumG, double cacl2G, double mgso4G, double nahco3G}) saltRecipe({
+  required double volumeL,
+  required WaterProfile target,
+  WaterProfile source = const WaterProfile(),
+  bool useBicarbonate = false,
+}) {
+  double missing(double want, double have) => max(0.0, want - have);
+  // rund til nærmeste 0.5g
+  double round(double g) => (g * 2).round() / 2.0;
+
+  final cacl2 = missing(target.cl, source.cl) * volumeL / 482.3;
+  final ca = source.ca + cacl2 * 272.6 / volumeL;
+  // Gips stopper ved sulfatmålet, selv om det da blir litt lite kalsium
+  final gypsum = min(missing(target.ca, ca) * volumeL / 232.8,
+      missing(target.so4, source.so4) * volumeL / 558.0);
+  final so4 = source.so4 + gypsum * 558.0 / volumeL;
+  // Begrens bittersalt slik at Mg ikke overstiger 20 ppm
+  final mgso4 = min(missing(target.so4, so4) * volumeL / 389.8,
+      missing(20, source.mg) * volumeL / 98.6);
+  final nahco3 = useBicarbonate
+      ? missing(target.hco3, source.hco3) * volumeL / 726.3
+      : 0.0;
+  return (
+    gypsumG: round(gypsum),
+    cacl2G: round(cacl2),
+    mgso4G: round(mgso4),
+    nahco3G: round(nahco3),
+  );
+}
+
+/// Beregner ioneprofil fra saltmengder (gram) og volum (liter),
+/// lagt til det som alt er i vannet ([source]).
 /// Salter i hydratisert form (kjøpeform).
 /// CaSO4·2H2O (gips), CaCl2·2H2O, MgSO4·7H2O (bittersalt), NaHCO3 (natronbikarbonat)
 WaterProfile calcWaterProfile({
@@ -347,15 +395,16 @@ WaterProfile calcWaterProfile({
   double cacl2G = 0,
   double mgso4G = 0,
   double nahco3G = 0,
+  WaterProfile source = const WaterProfile(),
 }) {
-  if (volumeL <= 0) return const WaterProfile();
+  if (volumeL <= 0) return source;
   return WaterProfile(
-    ca:   (gypsumG * 232.8 + cacl2G * 272.6) / volumeL,
-    mg:   (mgso4G  * 98.6)                   / volumeL,
-    na:   (nahco3G * 273.7)                   / volumeL,
-    cl:   (cacl2G  * 482.3)                   / volumeL,
-    so4:  (gypsumG * 558.0 + mgso4G * 389.8) / volumeL,
-    hco3: (nahco3G * 726.3)                   / volumeL,
+    ca: source.ca + (gypsumG * 232.8 + cacl2G * 272.6) / volumeL,
+    mg: source.mg + (mgso4G  * 98.6) / volumeL,
+    na: source.na + (nahco3G * 273.7) / volumeL,
+    cl: source.cl + (cacl2G  * 482.3) / volumeL,
+    so4: source.so4 + (gypsumG * 558.0 + mgso4G * 389.8) / volumeL,
+    hco3: source.hco3 + (nahco3G * 726.3) / volumeL,
   );
 }
 

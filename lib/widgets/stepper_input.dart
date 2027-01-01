@@ -2,9 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme.dart';
+import 'number_dialog.dart';
 
 /// Stepper-input med store +/− knapper, langt trykk for rask endring,
-/// og valgfrie hurtigvalg-chips.
+/// og valgfrie hurtigvalg-chips. Trykk på tallet for å skrive det inn.
 class StepperInput extends StatefulWidget {
   final String label;
   final double value;
@@ -45,6 +46,19 @@ class _StepperInputState extends State<StepperInput> {
       HapticFeedback.selectionClick();
       widget.onChanged(rounded);
     }
+  }
+
+  Future<void> _type() async {
+    final v = await askNumber(
+      context,
+      label: widget.label,
+      value: widget.value,
+      min: widget.min,
+      max: widget.max,
+      decimals: widget.decimals,
+      unit: widget.unit,
+    );
+    if (v != null && mounted) widget.onChanged(v);
   }
 
   void _startRepeat(double delta) {
@@ -110,30 +124,45 @@ class _StepperInputState extends State<StepperInput> {
                 onLongPressEnd: _stopRepeat,
               ),
               Expanded(
-                child: Column(
-                  children: [
-                    Text(
-                      display,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 38,
-                        fontWeight: FontWeight.bold,
-                        height: 1.0,
-                      ),
+                child: Semantics(
+                  button: true,
+                  hint: 'Trykk for å skrive inn et tall',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _type,
+                    child: Column(
+                      children: [
+                        Text(
+                          display,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 38,
+                            fontWeight: FontWeight.bold,
+                            height: 1.0,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              widget.unit,
+                              style: const TextStyle(
+                                color: AppTheme.amber,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            const Icon(Icons.edit_outlined,
+                                size: 12, color: Colors.white30),
+                          ],
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.unit,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppTheme.amber,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               _StepBtn(

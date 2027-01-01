@@ -111,7 +111,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 CalcCard(
                   title: 'Vannjustering',
-                  subtitle: 'Salter · Ioneprofil · RO-vann · SO₄:Cl balanse',
+                  subtitle: 'Salter · Springvann eller RO · SO₄:Cl-balanse',
                   icon: Icons.science_outlined,
                   iconColor: Color(0xFF4FC3F7),
                   onTap: () => _push(context, const WaterSaltScreen()),

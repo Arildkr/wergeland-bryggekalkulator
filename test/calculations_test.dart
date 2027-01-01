@@ -92,6 +92,77 @@ void main() {
     });
   });
 
+  test('SG under kok er snittet av start og slutt', () {
+    // 20 L med OG 1.050 etter 5 L fordampning startet som 25 L med 1.040
+    expect(
+        averageBoilSG(ogSG: 1.050, postBoilLiters: 20, evaporationLiters: 5),
+        closeTo(1.045, 1e-9));
+    expect(
+        averageBoilSG(ogSG: 1.050, postBoilLiters: 20, evaporationLiters: 0),
+        closeTo(1.050, 1e-9));
+  });
+
+  group('vannjustering', () {
+    const target =
+        WaterProfile(ca: 100, mg: 10, na: 10, cl: 50, so4: 200, hco3: 50);
+
+    test('treffer målet fra RO-vann, uten natron i lyse øl', () {
+      final r = saltRecipe(volumeL: 200, target: target);
+      expect(r.nahco3G, 0);
+      final p = calcWaterProfile(
+          volumeL: 200,
+          gypsumG: r.gypsumG,
+          cacl2G: r.cacl2G,
+          mgso4G: r.mgso4G);
+      expect(p.ca, closeTo(100, 1));
+      expect(p.cl, closeTo(50, 1));
+      expect(p.so4, closeTo(200, 2));
+    });
+
+    test('gips gir ikke mer sulfat enn målet', () {
+      const pils =
+          WaterProfile(ca: 50, mg: 5, na: 5, cl: 25, so4: 30, hco3: 50);
+      for (final source in const [WaterProfile(), WaterProfile(cl: 150)]) {
+        final r = saltRecipe(volumeL: 200, target: pils, source: source);
+        final p = calcWaterProfile(
+            volumeL: 200,
+            gypsumG: r.gypsumG,
+            cacl2G: r.cacl2G,
+            mgso4G: r.mgso4G,
+            source: source);
+        expect(p.so4, closeTo(30, 1.5));
+      }
+    });
+
+    test('mørke øl får natron, men bare det som mangler', () {
+      double soda(double have) => saltRecipe(
+              volumeL: 100,
+              target: target,
+              source: WaterProfile(hco3: have),
+              useBicarbonate: true)
+          .nahco3G;
+      expect(soda(0), 7.0);
+      expect(soda(25), 3.5);
+      expect(soda(80), 0);
+    });
+
+    test('springvann trekkes fra, og blir med i resultatet', () {
+      const tap = WaterProfile(ca: 28, mg: 2, na: 8, cl: 50, so4: 20, hco3: 60);
+      final r = saltRecipe(volumeL: 200, target: target, source: tap);
+      expect(r.cacl2G, 0);
+      final p = calcWaterProfile(
+          volumeL: 200, gypsumG: r.gypsumG, mgso4G: r.mgso4G, source: tap);
+      expect(p.ca, closeTo(100, 1));
+      expect(p.so4, closeTo(200, 2));
+      expect(p.na, 8);
+      expect(p.hco3, 60);
+      // Vann som alt har nok av alt, skal ikke ha noe
+      final none = saltRecipe(volumeL: 200, target: target, source: target);
+      expect([none.gypsumG, none.cacl2G, none.mgso4G, none.nahco3G],
+          everyElement(0));
+    });
+  });
+
   test('whirlpool ved koketemperatur gir samme IBU som kok', () {
     expect(
         whirlpoolIbu(grams: 30, aa: 10, wortSG: 1.050, volumeLiters: 20,

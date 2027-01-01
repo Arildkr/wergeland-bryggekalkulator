@@ -1,5 +1,18 @@
 # Versjonslogg — Wergeland bryggekalkulator
 
+## 1.1.3 — Forbedringer
+
+- IBU: spør nå etter volum etter kok, OG og fordampning, og regner selv ut
+  styrken under kokingen. Før ble IBU for lav hvis man oppga volumet før kok
+- BU:GU regnes fra OG, ikke fra SG før kok
+- Vannjustering: foreslår ikke lenger natron i lyse øl, der det hever pH i mesken
+- Vannjustering: kan starte fra springvann. Verdiene huskes til neste gang
+- Vannjustering: gips gir ikke lenger mer sulfat enn stilen skal ha
+  (pilsner fikk nesten tre ganger for mye)
+- Trykk på et tall for å skrive det inn, med komma eller punktum
+
+---
+
 ## 1.1.2 — Feilretting
 
 ### Kalkulatorer
