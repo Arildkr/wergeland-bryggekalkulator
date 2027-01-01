@@ -175,11 +175,23 @@ void main() {
     expect(scheduled.first.arguments['platformSpecifics']['scheduleMode'],
         'exactAllowWhileIdle');
     // Tilsetningen ved kokestart vises med en gang, etter opprydningen
-    expect(
-        calls
-            .lastWhere((c) => c.method == 'show')
-            .arguments['body'],
-        'Humle (60 min)');
+    final shown = calls.where((c) => c.method == 'show').toList();
+    expect([for (final c in shown) c.arguments['body']],
+        contains('Humle (60 min)'));
+    // Varsellinjen teller ned til kokeslutt, uten å holde appen i gang
+    final line = shown.last.arguments;
+    final look = line['platformSpecifics'];
+    expect(line['title'], 'Koking');
+    expect((line['body'] as String).split(' · '), [
+      startsWith('Humle (15 min) kl. '),
+      startsWith('Humle (5 min) kl. '),
+      startsWith('Ferdig kl. '),
+    ]);
+    expect(look['ongoing'], isTrue);
+    expect(look['chronometerCountDown'], isTrue);
+    expect(look['when'],
+        now.add(const Duration(minutes: 60)).millisecondsSinceEpoch);
+    expect(calls.where((c) => c.method == 'startForegroundService'), isEmpty);
 
     // Appen lukkes helt og åpnes 20 minutter senere
     await tester.pumpWidget(const SizedBox());
@@ -187,13 +199,15 @@ void main() {
     await show(tester, TimerScreen(now: () => now));
     expect(find.text('40:00'), findsOneWidget);
 
-    await tester.tap(find.text('Pause'));
     calls.clear();
+    await tester.tap(find.text('Pause'));
     await tester.pump();
     await tester.pump();
     now = now.add(const Duration(minutes: 5));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('40:00'), findsOneWidget);
+    expect(calls.last.method, 'cancel'); // varsellinjen er borte i pausen
+    expect(calls.last.arguments['id'], line['id']);
     await tester.pumpWidget(const SizedBox());
   });
 }

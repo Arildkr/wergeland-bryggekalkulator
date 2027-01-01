@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/mqtt_service.dart';
 
 class MqttProvider extends ChangeNotifier {
-  final MqttService _service = MqttService();
+  late final MqttService _service = MqttService(onChanged: notifyListeners);
 
   String _broker = '';
   int _port = 1883;
@@ -22,6 +22,9 @@ class MqttProvider extends ChangeNotifier {
   MqttConnectionStatus get status => _service.status;
   String? get lastError => _service.lastError;
   bool get isConnected => _service.isConnected;
+
+  /// Om hendelser skal sendes til Home Assistant.
+  bool get active => _enabled && _broker.isNotEmpty;
 
   MqttConfig get _config => MqttConfig(
         broker: _broker,
@@ -74,22 +77,17 @@ class MqttProvider extends ChangeNotifier {
     if (enabled && broker.isNotEmpty) {
       await connect();
     } else {
-      await _service.disconnect();
-      notifyListeners();
+      _service.disconnect();
     }
   }
 
-  Future<bool> connect() async {
-    notifyListeners();
-    final ok = await _service.connect(_config);
-    notifyListeners();
-    return ok;
-  }
+  Future<bool> connect() => _service.connect(_config);
 
-  Future<void> disconnect() async {
-    await _service.disconnect();
-    notifyListeners();
-  }
+  /// Kalles når appen åpnes, så vi ikke venter på neste forsøk.
+  void retryNow() => _service.retryNow();
+
+  /// Venter til hendelsene er kommet fram. Se [MqttService.drain].
+  Future<bool> drain(Duration timeout) => _service.drain(timeout);
 
   void publishEvent({
     required String event,
@@ -97,7 +95,7 @@ class MqttProvider extends ChangeNotifier {
     String? batchName,
     Map<String, dynamic> extra = const {},
   }) {
-    if (!_enabled || !isConnected) return;
+    if (!active) return;
     _service.publishTimerEvent(
       prefix: _topicPrefix,
       event: event,

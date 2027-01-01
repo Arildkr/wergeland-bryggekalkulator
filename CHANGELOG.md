@@ -1,5 +1,16 @@
 # Versjonslogg — Wergeland bryggekalkulator
 
+## 1.1.4 — Varsellinje og Home Assistant
+
+- Varsellinje med nedtelling og klokkeslett for tilsetningene mens timeren går
+- Eget ikon for varslene i statuslinjen
+- Home Assistant: hendelser sendes også når skjermen er av
+- Home Assistant: kobler til igjen av seg selv, og med en gang appen åpnes
+- Home Assistant: hendelser under et kort brudd sendes når kontakten er tilbake
+- Home Assistant: æ, ø og å kommer riktig fram
+
+---
+
 ## 1.1.3 — Forbedringer
 
 - IBU: spør nå etter volum etter kok, OG og fordampning, og regner selv ut

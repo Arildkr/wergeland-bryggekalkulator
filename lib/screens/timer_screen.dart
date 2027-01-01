@@ -35,6 +35,10 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   /// Antas true til Android har svart, så hintet ikke blinker ved oppstart.
   bool _exactAllowed = true;
 
+  /// Teller opp for hver oppdatering av varsellinjen, så en gammel som venter
+  /// på nettet, ikke skjuler en ny.
+  int _ongoingSync = 0;
+
   @override
   void initState() {
     super.initState();
@@ -52,7 +56,9 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || !_loaded) return;
+    if (state != AppLifecycleState.resumed) return;
+    context.read<MqttProvider>().retryNow();
+    if (!_loaded) return;
     _tick();
     _refreshExactPermission();
   }
@@ -81,7 +87,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     });
     _tick();
     // Android sletter planlagte varsler hvis appen tvangsstoppes
-    if (_session.running) _syncNotifications();
+    if (_session.running) {
+      _syncNotifications();
+    } else {
+      _syncOngoing();
+    }
     _syncTicker();
     _refreshExactPermission();
   }
@@ -130,6 +140,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       // Ikke utløs automasjoner i Home Assistant lenge etter at det skjedde
       if (late.inMinutes < 2) _publish(a);
     }
+    _syncOngoing();
   }
 
   String _message(BrewAlert a) => switch (a.kind) {
@@ -140,10 +151,52 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
         BrewAlertKind.whirlpoolDone => 'Whirlpool ferdig! Tid for kjøling 🍺',
       };
 
-  Future<void> _syncNotifications() => _notifications.replaceAll([
-        for (final a in _session.pending())
-          (id: a.id, at: a.at, body: _message(a)),
-      ]);
+  void _syncNotifications() {
+    _notifications.replaceAll([
+      for (final a in _session.pending())
+        (id: a.id, at: a.at, body: _message(a)),
+    ]);
+    _syncOngoing();
+  }
+
+  /// Varsellinjen med nedtelling. Teksten bruker klokkeslett, så den er riktig
+  /// også når appen ikke får oppdatert den.
+  Future<void> _syncOngoing() async {
+    final sync = ++_ongoingSync;
+    final mqtt = context.read<MqttProvider>();
+    final pending = _session.pending();
+    final batch = _session.batchName.isEmpty ? '' : ' – ${_session.batchName}';
+
+    if (pending.isNotEmpty) {
+      await _notifications.showOngoing(
+        title: '${_phase == BrewPhase.whirlpool ? 'Whirlpool' : 'Koking'}$batch',
+        lines: [
+          for (final a in pending)
+            '${a.event?.name ?? 'Ferdig'} kl. ${_clock(a.at)}',
+        ],
+        until: pending.last.at,
+        keepAlive: mqtt.active,
+      );
+      return;
+    }
+
+    // Ikke la telefonen sove før siste hendelse er kommet fram
+    if (mqtt.active && !await mqtt.drain(const Duration(seconds: 3))) {
+      if (sync != _ongoingSync) return;
+      if (_notifications.keepsAlive) {
+        await _notifications.showOngoing(
+          title: 'Bryggekalkulator$batch',
+          lines: ['Prøver å nå Home Assistant …'],
+          keepAlive: true,
+        );
+        await mqtt.drain(const Duration(minutes: 2));
+      }
+    }
+    if (sync == _ongoingSync) await _notifications.hideOngoing();
+  }
+
+  static String _clock(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   Future<void> _refreshExactPermission() async {
     final allowed = await _notifications.canBeExact();
@@ -375,8 +428,12 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
               tooltip: 'Start på nytt',
             ),
           GestureDetector(
-            onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const MqttSettingsScreen())),
+            onTap: () async {
+              await Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const MqttSettingsScreen()));
+              // Home Assistant kan være slått på eller av mens timeren går
+              if (mounted) _syncOngoing();
+            },
             child: Padding(
               padding: const EdgeInsets.only(right: 16, left: 4),
               child: Row(
