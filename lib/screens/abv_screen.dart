@@ -25,6 +25,23 @@ class _AbvScreenState extends State<AbvScreen> {
   double? _cal;
   double? _correctedFgSG; // bare relevant ved refraktometer
   String? _errorMsg;
+  int _resetCount = 0; // tvinger hjulene til å bygges på nytt ved nullstilling
+
+  /// Avlest verdi i Brix. Refraktometeret kan avleses i SG eller Brix/°Plato.
+  double _toBrix(double v) =>
+      context.read<SettingsProvider>().isSG ? sgToPlato(v) : v;
+
+  double get _ogSG {
+    if (_useRefractometer) return brixToSG(_toBrix(_og));
+    return context.read<SettingsProvider>().isSG ? _og : platoToSG(_og);
+  }
+
+  double get _fgSG {
+    if (_useRefractometer) {
+      return refractometerFGtoSG(_toBrix(_og), _toBrix(_fg));
+    }
+    return context.read<SettingsProvider>().isSG ? _fg : platoToSG(_fg);
+  }
 
   @override
   void initState() {
@@ -47,24 +64,9 @@ class _AbvScreenState extends State<AbvScreen> {
   }
 
   void _calculate() {
-    final isSG = context.read<SettingsProvider>().isSG;
-
-    double ogSG, fgSG;
-
-    if (_useRefractometer) {
-      // Konverter til Brix for Terrill-formelen, uansett hvilken enhet brukeren har valgt.
-      // SG-refraktometre viser SG direkte → konverter til Brix via sgToPlato.
-      // Plato-modus: verdiene er allerede i Brix/Plato.
-      final ogBrix = isSG ? sgToPlato(_og) : _og;
-      final fgBrix = isSG ? sgToPlato(_fg) : _fg;
-      ogSG = brixToSG(ogBrix);
-      fgSG = refractometerFGtoSG(ogBrix, fgBrix);
-      setState(() => _correctedFgSG = fgSG);
-    } else {
-      ogSG = isSG ? _og : platoToSG(_og);
-      fgSG = isSG ? _fg : platoToSG(_fg);
-      setState(() => _correctedFgSG = null);
-    }
+    final ogSG = _ogSG;
+    final fgSG = _fgSG;
+    setState(() => _correctedFgSG = _useRefractometer ? fgSG : null);
 
     if (ogSG <= fgSG) {
       setState(() {
@@ -89,6 +91,7 @@ class _AbvScreenState extends State<AbvScreen> {
       _og = isSG ? 1.050 : 12.4;
       _fg = isSG ? 1.010 : 2.6;
       _useRefractometer = false;
+      _resetCount++;
       _abv = null;
       _correctedFgSG = null;
       _errorMsg = null;
@@ -99,12 +102,8 @@ class _AbvScreenState extends State<AbvScreen> {
   void _saveBatch() async {
     if (_abv == null) return;
     final batchProvider = context.read<BatchProvider>();
-    final isSG = context.read<SettingsProvider>().isSG;
-    final ogSG = _useRefractometer
-        ? brixToSG(isSG ? sgToPlato(_og) : _og)
-        : (isSG ? _og : platoToSG(_og));
-    final fgSG = _correctedFgSG ??
-        (isSG ? _fg : platoToSG(_fg));
+    final ogSG = _ogSG;
+    final fgSG = _fgSG;
 
     final nextNumber = batchProvider.nextBatchNumber;
     final nameCtrl = TextEditingController(text: 'Batch #$nextNumber');
@@ -231,19 +230,21 @@ class _AbvScreenState extends State<AbvScreen> {
                     const Icon(Icons.info_outline,
                         size: 13, color: Colors.white30),
                     const SizedBox(width: 6),
-                    Text(
-                      isSG
-                          ? 'Avles refraktometeret i SG — FG korrigeres automatisk'
-                          : 'Avles refraktometeret i Brix/°Plato — FG korrigeres automatisk',
-                      style: const TextStyle(
-                          color: Colors.white30, fontSize: 12),
+                    Flexible(
+                      child: Text(
+                        isSG
+                            ? 'Avles refraktometeret i SG — FG korrigeres automatisk'
+                            : 'Avles refraktometeret i Brix/°Plato — FG korrigeres automatisk',
+                        style: const TextStyle(
+                            color: Colors.white30, fontSize: 12),
+                      ),
                     ),
                   ],
                 ),
               ),
             const SizedBox(height: 24),
             GravityDrumPicker(
-              key: ValueKey('og_${drumIsSG}_$_useRefractometer'),
+              key: ValueKey('og_${drumIsSG}_${_useRefractometer}_$_resetCount'),
               label: 'ORIGINAL GRAVITY (OG)',
               initialValue: _og,
               isSG: drumIsSG,
@@ -255,9 +256,9 @@ class _AbvScreenState extends State<AbvScreen> {
             ),
             const SizedBox(height: 20),
             GravityDrumPicker(
-              key: ValueKey('fg_${drumIsSG}_$_useRefractometer'),
+              key: ValueKey('fg_${drumIsSG}_${_useRefractometer}_$_resetCount'),
               label: _useRefractometer
-                  ? 'FINAL GRAVITY (FG) — avlest Brix'
+                  ? 'FINAL GRAVITY (FG) — avlest ${isSG ? 'SG' : 'Brix'}'
                   : 'FINAL GRAVITY (FG)',
               initialValue: _fg,
               isSG: drumIsSG,
@@ -313,12 +314,8 @@ class _AbvScreenState extends State<AbvScreen> {
                 apparentAttenuation: _aa!,
                 realAttenuation: _ra!,
                 cal100ml: _cal!,
-                ogSG: _useRefractometer
-                    ? brixToSG(
-                        isSG ? sgToPlato(_og) : _og)
-                    : (isSG ? _og : platoToSG(_og)),
-                fgSG: _correctedFgSG ??
-                    (isSG ? _fg : platoToSG(_fg)),
+                ogSG: _ogSG,
+                fgSG: _fgSG,
               )
             else
               _EmptyState(),

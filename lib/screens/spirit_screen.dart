@@ -14,8 +14,10 @@ class _SpiritScreenState extends State<SpiritScreen> {
   double _spiritDl = 5.0;
   double _spiritAbv = 40.0;
   double _batchL = 20.0;
+  double _beerAbv = 5.0;
 
-  double get _abvIncrease => abvFromSpirit(
+  double get _newAbv => abvAfterSpirit(
+        beerAbvPercent: _beerAbv,
         spiritLiters: _spiritDl / 10.0,
         spiritAbvPercent: _spiritAbv,
         batchLiters: _batchL,
@@ -33,6 +35,7 @@ class _SpiritScreenState extends State<SpiritScreen> {
               _spiritDl = 5.0;
               _spiritAbv = 40.0;
               _batchL = 20.0;
+              _beerAbv = 5.0;
             }),
           ),
         ],
@@ -68,7 +71,19 @@ class _SpiritScreenState extends State<SpiritScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHVOLUM',
+              label: 'ALKOHOL % I ØLET',
+              value: _beerAbv,
+              step: 0.1,
+              min: 0.0,
+              max: 20.0,
+              unit: '% ABV',
+              decimals: 1,
+              presets: const [4.5, 5, 6, 7, 8, 10],
+              onChanged: (v) => setState(() => _beerAbv = v),
+            ),
+            const SizedBox(height: 16),
+            StepperInput(
+              label: 'BATCHVOLUM (før tilsetning)',
               value: _batchL,
               step: 1.0,
               min: 1.0,
@@ -79,7 +94,7 @@ class _SpiritScreenState extends State<SpiritScreen> {
               onChanged: (v) => setState(() => _batchL = v),
             ),
             const SizedBox(height: 28),
-            _SpiritResult(abvIncrease: _abvIncrease),
+            _SpiritResult(newAbv: _newAbv, change: _newAbv - _beerAbv),
           ],
         ),
       ),
@@ -88,9 +103,10 @@ class _SpiritScreenState extends State<SpiritScreen> {
 }
 
 class _SpiritResult extends StatelessWidget {
-  final double abvIncrease;
+  final double newAbv;
+  final double change;
 
-  const _SpiritResult({required this.abvIncrease});
+  const _SpiritResult({required this.newAbv, required this.change});
 
   @override
   Widget build(BuildContext context) {
@@ -106,12 +122,12 @@ class _SpiritResult extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Text('ABV-ØKNING',
+          const Text('NY ALKOHOLPROSENT',
               style: TextStyle(
                   color: Colors.white38, fontSize: 11, letterSpacing: 2)),
           const SizedBox(height: 12),
           Text(
-            '+${abvIncrease.toStringAsFixed(2)} %',
+            '${newAbv.toStringAsFixed(2)} %',
             style: const TextStyle(
                 color: Color(0xFFCE93D8),
                 fontSize: 56,
@@ -125,16 +141,11 @@ class _SpiritResult extends StatelessWidget {
               color: AppTheme.surfaceVariant,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.info_outline, size: 14, color: Colors.white30),
-                SizedBox(width: 6),
-                Text(
-                  'Formel: (volum × styrke) ÷ batchstørrelse',
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
-              ],
+            child: Text(
+              'Endring: ${change >= 0 ? '+' : '−'}'
+              '${change.abs().toStringAsFixed(2)} prosentpoeng',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
           ),
         ],

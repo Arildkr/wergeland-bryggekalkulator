@@ -1,255 +1,254 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/brew_session.dart';
 import '../providers/mqtt_provider.dart';
+import '../services/brew_notifications.dart';
 import '../theme.dart';
 import 'mqtt_settings_screen.dart';
-
-// ── Notifikasjoner ────────────────────────────────────────────────────────────
-
-final _notifications = FlutterLocalNotificationsPlugin();
-
-Future<void> initNotifications() async {
-  const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-  await _notifications.initialize(const InitializationSettings(android: android));
-  await _notifications
-      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-      ?.requestNotificationsPermission();
-}
-
-Future<void> _notify(String title, String body) async {
-  await _notifications.show(
-    DateTime.now().millisecond,
-    title,
-    body,
-    const NotificationDetails(
-      android: AndroidNotificationDetails(
-        'wergeland_timer',
-        'Bryggedag-timer',
-        channelDescription: 'Varsler fra Wergeland bryggekalkulator',
-        importance: Importance.high,
-        priority: Priority.high,
-        playSound: true,
-      ),
-    ),
-  );
-}
-
-// ── Modell ────────────────────────────────────────────────────────────────────
-
-enum _Phase { setup, boiling, boilDone, whirlpool, allDone }
-
-class TimerEvent {
-  final String id;
-  String name;
-  int atMinute; // minutter fra KOK-START (0 = ved første tilsetting)
-  bool fired;
-
-  TimerEvent({
-    required this.id,
-    required this.name,
-    required this.atMinute,
-    this.fired = false,
-  });
-
-  static List<TimerEvent> defaults(int totalMinutes) => [
-        TimerEvent(id: 'h60', name: 'Humle (60 min)', atMinute: 0),
-        TimerEvent(id: 'h15', name: 'Humle (15 min)', atMinute: totalMinutes - 15),
-        TimerEvent(id: 'h5', name: 'Humle (5 min)', atMinute: totalMinutes - 5),
-      ];
-}
 
 // ── Skjerm ────────────────────────────────────────────────────────────────────
 
 class TimerScreen extends StatefulWidget {
-  const TimerScreen({super.key});
+  /// Klokka. Byttes ut i tester.
+  final DateTime Function() now;
+
+  const TimerScreen({super.key, this.now = DateTime.now});
 
   @override
   State<TimerScreen> createState() => _TimerScreenState();
 }
 
-class _TimerScreenState extends State<TimerScreen> {
-  // Kok
-  int _boilMinutes = 60;
-  int _elapsedSeconds = 0;
-  _Phase _phase = _Phase.setup;
-  Timer? _ticker;
-  List<TimerEvent> _events = [];
-  String _batchName = '';
+class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
+  static const _storageKey = 'brew_session';
+  static const _whirlpoolStartedId = 3;
 
-  // Whirlpool
-  bool _useWhirlpool = true;
-  int _wpMinutes = 20;
-  int _wpElapsedSeconds = 0;
-  Timer? _wpTicker;
+  final _notifications = BrewNotifications.instance;
+  final _batchNameCtrl = TextEditingController();
+
+  BrewSession _session = BrewSession();
+  bool _loaded = false;
+  Timer? _ticker;
+
+  /// Antas true til Android har svart, så hintet ikke blinker ved oppstart.
+  bool _exactAllowed = true;
 
   @override
   void initState() {
     super.initState();
-    _events = TimerEvent.defaults(_boilMinutes);
+    WidgetsBinding.instance.addObserver(this);
+    _restore();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
-    _wpTicker?.cancel();
+    _batchNameCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_loaded) return;
+    _tick();
+    _refreshExactPermission();
   }
 
   // ── Avledede verdier ───────────────────────────────────────────────────────
 
-  bool get _boilRunning => _phase == _Phase.boiling;
-  bool get _wpRunning => _phase == _Phase.whirlpool;
+  BrewPhase get _phase => _session.phase;
+  int get _boilMinutes => _session.boilMinutes;
+  int get _wpMinutes => _session.whirlpoolMinutes;
+  bool get _useWhirlpool => _session.useWhirlpool;
+  List<TimerEvent> get _events => _session.events;
 
-  int get _boilRemainingSeconds =>
-      (_boilMinutes * 60 - _elapsedSeconds).clamp(0, _boilMinutes * 60);
-  int get _wpRemainingSeconds =>
-      (_wpMinutes * 60 - _wpElapsedSeconds).clamp(0, _wpMinutes * 60);
-
+  int get _elapsedSeconds => _session.boilElapsedSeconds(widget.now());
+  int get _wpElapsedSeconds => _session.whirlpoolElapsedSeconds(widget.now());
   int get _elapsedMinutes => _elapsedSeconds ~/ 60;
 
-  double get _boilProgress =>
-      _boilMinutes > 0 ? _elapsedSeconds / (_boilMinutes * 60) : 0.0;
-  double get _wpProgress =>
-      _wpMinutes > 0 ? _wpElapsedSeconds / (_wpMinutes * 60) : 0.0;
+  // ── Lagring ────────────────────────────────────────────────────────────────
 
-  // ── Kok-logikk ─────────────────────────────────────────────────────────────
-
-  void _startBoil() {
-    setState(() => _phase = _Phase.boiling);
-    context.read<MqttProvider>().publishEvent(
-      event: 'start',
-      name: 'Koking startet ($_boilMinutes min)',
-      batchName: _batchName.isEmpty ? null : _batchName,
-      extra: {'total_minutter': _boilMinutes},
-    );
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        _elapsedSeconds++;
-        _checkEvents();
-        if (_elapsedSeconds >= _boilMinutes * 60) _onBoilDone();
-      });
+  Future<void> _restore() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _session = BrewSession.fromJson(prefs.getString(_storageKey));
+      _batchNameCtrl.text = _session.batchName;
+      _loaded = true;
     });
+    _tick();
+    // Android sletter planlagte varsler hvis appen tvangsstoppes
+    if (_session.running) _syncNotifications();
+    _syncTicker();
+    _refreshExactPermission();
   }
 
-  void _pauseBoil() {
-    _ticker?.cancel();
-    setState(() => _phase = _Phase.boilDone); // treated as paused on boilDone
-    // Use a simpler pause: re-use boilDone phase as "paused mid-boil" is unusual;
-    // instead just stop ticker and keep phase boiling but not running:
+  Future<void> _save() async {
+    final json = _session.toJson();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_storageKey, json);
   }
 
-  void _pauseResume() {
-    if (_boilRunning) {
-      _ticker?.cancel();
-      // Keep phase as boiling but not ticking — signal via flag
-      setState(() => _phase = _Phase.boiling); // still boiling, just paused
+  /// Endrer økta, lagrer og oppdaterer skjermen.
+  void _update(VoidCallback change) {
+    setState(change);
+    _save();
+  }
+
+  // ── Klokke og varsler ──────────────────────────────────────────────────────
+
+  void _syncTicker() {
+    if (!_session.running) {
       _ticker?.cancel();
       _ticker = null;
-    } else if (_phase == _Phase.boiling) {
-      _startBoilTick();
+    } else {
+      _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     }
   }
 
-  void _startBoilTick() {
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        _elapsedSeconds++;
-        _checkEvents();
-        if (_elapsedSeconds >= _boilMinutes * 60) _onBoilDone();
-      });
-    });
-  }
+  /// Tikkeren oppdaterer bare skjermen. Tiden kommer alltid fra klokka.
+  void _tick({bool justStarted = false}) {
+    if (!mounted) return;
+    final now = widget.now();
+    late final List<BrewAlert> due;
+    setState(() => due = _session.advance(now));
+    if (due.isEmpty) return;
 
-  void _onBoilDone() {
-    _ticker?.cancel();
-    setState(() => _phase = _Phase.boilDone);
+    _save();
+    _syncTicker();
     HapticFeedback.vibrate();
-    final msg = _useWhirlpool
-        ? 'Koking ferdig! Klar for kjøling og whirlpool 🌀'
-        : 'Koking ferdig! 🍺';
-    _notify('Bryggekalkulator', msg);
-    context.read<MqttProvider>().publishEvent(
-      event: 'ferdig',
-      name: 'Koking ferdig',
-      batchName: _batchName.isEmpty ? null : _batchName,
-    );
-  }
-
-  void _checkEvents() {
-    for (final e in _events) {
-      if (!e.fired && _elapsedMinutes >= e.atMinute) {
-        e.fired = true;
-        _fireBoilEvent(e);
+    for (final a in due) {
+      final late = now.difference(a.at);
+      // Android har varselet hvis det var planlagt nøyaktig. Ellers viser vi det
+      // selv når appen er åpen idet det skjer.
+      if (justStarted || (!_exactAllowed && late.inSeconds < 10)) {
+        _notifications.showNow(a.id, _message(a));
       }
+      // Ikke utløs automasjoner i Home Assistant lenge etter at det skjedde
+      if (late.inMinutes < 2) _publish(a);
     }
   }
 
-  void _fireBoilEvent(TimerEvent e) {
-    HapticFeedback.vibrate();
-    _notify('Bryggekalkulator', e.name);
+  String _message(BrewAlert a) => switch (a.kind) {
+        BrewAlertKind.event => a.event!.name,
+        BrewAlertKind.boilDone => _useWhirlpool
+            ? 'Koking ferdig! Klar for whirlpool 🌀'
+            : 'Koking ferdig! 🍺',
+        BrewAlertKind.whirlpoolDone => 'Whirlpool ferdig! Tid for kjøling 🍺',
+      };
+
+  Future<void> _syncNotifications() => _notifications.replaceAll([
+        for (final a in _session.pending())
+          (id: a.id, at: a.at, body: _message(a)),
+      ]);
+
+  Future<void> _refreshExactPermission() async {
+    final allowed = await _notifications.canBeExact();
+    if (!mounted || allowed == _exactAllowed) return;
+    setState(() => _exactAllowed = allowed);
+    if (_session.running) _syncNotifications();
+  }
+
+  void _publish(BrewAlert a) {
+    switch (a.kind) {
+      case BrewAlertKind.event:
+        _publishMqtt('hendelse', a.event!.name, {
+          'minutter_igjen':
+              (_boilMinutes - a.event!.atMinute).clamp(0, _boilMinutes),
+        });
+      case BrewAlertKind.boilDone:
+        _publishMqtt('ferdig', 'Koking ferdig');
+      case BrewAlertKind.whirlpoolDone:
+        _publishMqtt('whirlpool_ferdig', 'Whirlpool ferdig');
+    }
+  }
+
+  void _publishMqtt(String event, String name,
+      [Map<String, dynamic> extra = const {}]) {
     context.read<MqttProvider>().publishEvent(
-      event: 'hendelse',
-      name: e.name,
-      batchName: _batchName.isEmpty ? null : _batchName,
-      extra: {'minutter_igjen': (_boilMinutes - e.atMinute).clamp(0, _boilMinutes)},
-    );
+          event: event,
+          name: name,
+          batchName: _session.batchName.isEmpty ? null : _session.batchName,
+          extra: extra,
+        );
   }
 
-  void _resetBoil() {
-    _ticker?.cancel();
-    _wpTicker?.cancel();
-    setState(() {
-      _elapsedSeconds = 0;
-      _wpElapsedSeconds = 0;
-      _phase = _Phase.setup;
-      _events = TimerEvent.defaults(_boilMinutes);
-    });
+  // ── Handlinger ─────────────────────────────────────────────────────────────
+
+  void _startBoil() {
+    _update(() => _session.startBoil(widget.now()));
+    _publishMqtt('start', 'Koking startet ($_boilMinutes min)',
+        {'total_minutter': _boilMinutes});
+    _syncTicker();
+    _syncNotifications();
+    _tick(justStarted: true); // tilsetninger ved kokestart
   }
 
-  // ── Whirlpool-logikk ───────────────────────────────────────────────────────
+  void _pause() {
+    _tick(); // ta med det som skjedde helt fram til pausen
+    if (!_session.running) return;
+    _update(() => _session.pause(widget.now()));
+    _syncTicker();
+    _syncNotifications();
+  }
+
+  void _resume() {
+    _update(() => _session.resume(widget.now()));
+    _syncTicker();
+    _syncNotifications();
+  }
 
   void _startWhirlpool() {
-    setState(() {
-      _phase = _Phase.whirlpool;
-      _wpElapsedSeconds = 0;
-    });
+    _update(() => _session.startWhirlpool(widget.now()));
     HapticFeedback.mediumImpact();
-    _notify('Bryggekalkulator', 'Whirlpool startet ($_wpMinutes min) 🌀');
-    context.read<MqttProvider>().publishEvent(
-      event: 'whirlpool_start',
-      name: 'Whirlpool startet ($_wpMinutes min)',
-      batchName: _batchName.isEmpty ? null : _batchName,
-    );
-    _wpTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        _wpElapsedSeconds++;
-        if (_wpElapsedSeconds >= _wpMinutes * 60) _onWpDone();
-      });
-    });
+    _syncTicker();
+    _syncNotifications();
+    _notifications.showNow(
+        _whirlpoolStartedId, 'Whirlpool startet ($_wpMinutes min) 🌀');
+    _publishMqtt('whirlpool_start', 'Whirlpool startet ($_wpMinutes min)');
   }
 
-  void _onWpDone() {
-    _wpTicker?.cancel();
-    setState(() => _phase = _Phase.allDone);
-    HapticFeedback.vibrate();
-    _notify('Bryggekalkulator', 'Whirlpool ferdig! Tid for kjøling 🍺');
-    context.read<MqttProvider>().publishEvent(
-      event: 'whirlpool_ferdig',
-      name: 'Whirlpool ferdig',
-      batchName: _batchName.isEmpty ? null : _batchName,
+  void _reset() {
+    _update(() {
+      _session.reset();
+      _batchNameCtrl.clear();
+    });
+    _syncTicker();
+    _syncNotifications();
+  }
+
+  Future<void> _confirmReset() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Start på nytt?',
+            style: TextStyle(color: Colors.white)),
+        content: const Text('Timeren nullstilles og varslene avlyses.',
+            style: TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child:
+                const Text('Avbryt', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Nullstill'),
+          ),
+        ],
+      ),
     );
+    if (ok == true && mounted) _reset();
   }
 
   // ── Tidsendring via tap ────────────────────────────────────────────────────
 
   void _showBoilTimePicker() {
-    if (_phase != _Phase.setup) return;
+    if (_phase != BrewPhase.setup) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -259,17 +258,14 @@ class _TimerScreenState extends State<TimerScreen> {
       builder: (ctx) => _BoilTimeSheet(
         current: _boilMinutes,
         onSelected: (v) {
-          setState(() {
-            _boilMinutes = v;
-            _events = TimerEvent.defaults(_boilMinutes);
-          });
+          _update(() => _session.setBoilMinutes(v));
         },
       ),
     );
   }
 
   void _showWpTimePicker() {
-    if (_phase != _Phase.boilDone && _phase != _Phase.setup) return;
+    if (_phase != BrewPhase.boilDone && _phase != BrewPhase.setup) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -278,7 +274,7 @@ class _TimerScreenState extends State<TimerScreen> {
       ),
       builder: (ctx) => _WpTimeSheet(
         current: _wpMinutes,
-        onSelected: (v) => setState(() => _wpMinutes = v),
+        onSelected: (v) => _update(() => _session.whirlpoolMinutes = v),
       ),
     );
   }
@@ -349,12 +345,12 @@ class _TimerScreenState extends State<TimerScreen> {
     );
 
     if (result == true && nameCtrl.text.trim().isNotEmpty) {
-      setState(() {
+      _update(() {
+        _session.customEvents = true;
         _events.add(TimerEvent(
           id: DateTime.now().millisecondsSinceEpoch.toString(),
           name: nameCtrl.text.trim(),
           atMinute: atMinute,
-          fired: _elapsedMinutes >= atMinute,
         ));
         _events.sort((a, b) => a.atMinute.compareTo(b.atMinute));
       });
@@ -372,10 +368,10 @@ class _TimerScreenState extends State<TimerScreen> {
         title: const Text('Bryggedag-timer'),
         automaticallyImplyLeading: false,
         actions: [
-          if (_phase != _Phase.setup && _phase != _Phase.allDone)
+          if (_phase != BrewPhase.setup && _phase != BrewPhase.allDone)
             IconButton(
               icon: const Icon(Icons.refresh, size: 20),
-              onPressed: _resetBoil,
+              onPressed: _confirmReset,
               tooltip: 'Start på nytt',
             ),
           GestureDetector(
@@ -412,9 +408,13 @@ class _TimerScreenState extends State<TimerScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Batch-navn (bare i setup)
-            if (_phase == _Phase.setup) ...[
+            if (_phase == BrewPhase.setup) ...[
               TextField(
-                onChanged: (v) => _batchName = v,
+                controller: _batchNameCtrl,
+                onChanged: (v) {
+                  _session.batchName = v.trim();
+                  _save();
+                },
                 style: const TextStyle(color: Colors.white),
                 decoration: const InputDecoration(
                   labelText: 'Batch-navn (valgfritt)',
@@ -427,19 +427,27 @@ class _TimerScreenState extends State<TimerScreen> {
               const SizedBox(height: 20),
             ],
 
+            if (!_exactAllowed && _phase != BrewPhase.allDone) ...[
+              _ExactAlarmHint(onTap: () async {
+                await _notifications.requestExact();
+                await _refreshExactPermission();
+              }),
+              const SizedBox(height: 20),
+            ],
+
             // ── KOK-FASE ──────────────────────────────────────────────────
-            if (_phase != _Phase.whirlpool && _phase != _Phase.allDone) ...[
+            if (_phase != BrewPhase.whirlpool && _phase != BrewPhase.allDone) ...[
               _RingSection(
-                label: _phase == _Phase.boilDone ? 'KOK FERDIG' : 'KOK',
-                remaining: _boilRemainingSeconds,
+                label: _phase == BrewPhase.boilDone ? 'KOK FERDIG' : 'KOK',
+                remaining: _boilMinutes * 60 - _elapsedSeconds,
                 total: _boilMinutes * 60,
-                progress: _boilProgress.clamp(0.0, 1.0),
-                color: _phase == _Phase.boilDone
+                progress: _elapsedSeconds / (_boilMinutes * 60),
+                color: _phase == BrewPhase.boilDone
                     ? const Color(0xFF81C784)
                     : AppTheme.amber,
-                done: _phase == _Phase.boilDone,
+                done: _phase == BrewPhase.boilDone,
                 doneLabel: 'KOK\nFERDIG',
-                tapLabel: _phase == _Phase.setup ? 'Trykk for å endre tid' : null,
+                tapLabel: _phase == BrewPhase.setup ? 'Trykk for å endre tid' : null,
                 onTap: _showBoilTimePicker,
                 elapsed: _elapsedSeconds,
                 totalMinutes: _boilMinutes,
@@ -447,52 +455,51 @@ class _TimerScreenState extends State<TimerScreen> {
               const SizedBox(height: 20),
 
               // Start/Pause-knapp (kun under kok)
-              if (_phase == _Phase.setup || _phase == _Phase.boiling)
+              if (_phase == BrewPhase.setup || _phase == BrewPhase.boiling)
                 _BoilControls(
                   phase: _phase,
-                  tickerActive: _ticker != null,
+                  tickerActive: _session.running,
                   onStart: _startBoil,
-                  onPause: () {
-                    _ticker?.cancel();
-                    _ticker = null;
-                    setState(() {});
-                  },
-                  onResume: () {
-                    _startBoilTick();
-                    setState(() {});
-                  },
+                  onPause: _pause,
+                  onResume: _resume,
                 ),
 
               // Hendelsesliste (under kok og setup)
-              if (_phase == _Phase.setup || _phase == _Phase.boiling) ...[
+              if (_phase == BrewPhase.setup || _phase == BrewPhase.boiling) ...[
                 const SizedBox(height: 20),
                 _EventList(
                   events: _events,
                   totalMinutes: _boilMinutes,
                   elapsedMinutes: _elapsedMinutes,
-                  canEdit: _phase == _Phase.setup,
+                  canEdit: _phase == BrewPhase.setup,
                   onAdd: _addEvent,
-                  onDelete: (id) =>
-                      setState(() => _events.removeWhere((e) => e.id == id)),
-                  onRename: (id, name) => setState(() {
-                    _events.firstWhere((e) => e.id == id).name = name;
+                  onDelete: (id) => _update(() {
+                    _session.customEvents = true;
+                    _events.removeWhere((e) => e.id == id);
                   }),
+                  onRename: (id, name) {
+                    _update(() {
+                      _session.customEvents = true;
+                      _events.firstWhere((e) => e.id == id).name = name;
+                    });
+                    if (_session.running) _syncNotifications();
+                  },
                 ),
               ],
 
               // Whirlpool-konfig i setup
-              if (_phase == _Phase.setup) ...[
+              if (_phase == BrewPhase.setup) ...[
                 const SizedBox(height: 12),
                 _WhirlpoolToggle(
                   enabled: _useWhirlpool,
                   wpMinutes: _wpMinutes,
-                  onToggle: (v) => setState(() => _useWhirlpool = v),
+                  onToggle: (v) => _update(() => _session.useWhirlpool = v),
                   onTapTime: _showWpTimePicker,
                 ),
               ],
 
               // Whirlpool-seksjon etter kok (kun hvis aktivert)
-              if (_phase == _Phase.boilDone && _useWhirlpool) ...[
+              if (_phase == BrewPhase.boilDone && _useWhirlpool) ...[
                 const SizedBox(height: 24),
                 _WhirlpoolSetup(
                   wpMinutes: _wpMinutes,
@@ -502,30 +509,30 @@ class _TimerScreenState extends State<TimerScreen> {
               ],
 
               // Ferdig-knapp etter kok uten whirlpool
-              if (_phase == _Phase.boilDone && !_useWhirlpool) ...[
+              if (_phase == BrewPhase.boilDone && !_useWhirlpool) ...[
                 const SizedBox(height: 24),
                 ElevatedButton.icon(
                   icon: const Icon(Icons.refresh),
                   label: const Text('Start ny bryggedag'),
-                  onPressed: _resetBoil,
+                  onPressed: _reset,
                 ),
               ],
             ],
 
             // ── WHIRLPOOL-FASE ────────────────────────────────────────────
-            if (_phase == _Phase.whirlpool || _phase == _Phase.allDone) ...[
+            if (_phase == BrewPhase.whirlpool || _phase == BrewPhase.allDone) ...[
               _RingSection(
                 label: 'WHIRLPOOL',
-                remaining: _wpRemainingSeconds,
+                remaining: _wpMinutes * 60 - _wpElapsedSeconds,
                 total: _wpMinutes * 60,
-                progress: _wpProgress.clamp(0.0, 1.0),
+                progress: _wpElapsedSeconds / (_wpMinutes * 60),
                 color: const Color(0xFF4FC3F7),
-                done: _phase == _Phase.allDone,
+                done: _phase == BrewPhase.allDone,
                 doneLabel: 'FERDIG\n🍺',
                 elapsed: _wpElapsedSeconds,
                 totalMinutes: _wpMinutes,
               ),
-              if (_phase == _Phase.allDone) ...[
+              if (_phase == BrewPhase.allDone) ...[
                 const SizedBox(height: 20),
                 Container(
                   padding: const EdgeInsets.all(18),
@@ -554,11 +561,49 @@ class _TimerScreenState extends State<TimerScreen> {
                 ElevatedButton.icon(
                   icon: const Icon(Icons.refresh),
                   label: const Text('Start ny bryggedag'),
-                  onPressed: _resetBoil,
+                  onPressed: _reset,
                 ),
               ],
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Hint om nøyaktige varsler ─────────────────────────────────────────────────
+
+class _ExactAlarmHint extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _ExactAlarmHint({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.orange.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: const Padding(
+          padding: EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Icon(Icons.alarm, color: Colors.orange, size: 20),
+              SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Humlevarsler kan komme for sent når skjermen er av. '
+                  'Trykk her og tillat «Alarmer og påminnelser».',
+                  style: TextStyle(
+                      color: Colors.white70, fontSize: 13, height: 1.4),
+                ),
+              ),
+              Icon(Icons.chevron_right, color: Colors.white38, size: 20),
+            ],
+          ),
         ),
       ),
     );
@@ -674,7 +719,7 @@ class _RingSection extends StatelessWidget {
 // ── Kok-kontroller ────────────────────────────────────────────────────────────
 
 class _BoilControls extends StatelessWidget {
-  final _Phase phase;
+  final BrewPhase phase;
   final bool tickerActive;
   final VoidCallback onStart;
   final VoidCallback onPause;
@@ -690,7 +735,7 @@ class _BoilControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (phase == _Phase.setup) {
+    if (phase == BrewPhase.setup) {
       return ElevatedButton.icon(
         onPressed: onStart,
         icon: const Icon(Icons.play_arrow_rounded),
@@ -1028,7 +1073,7 @@ class _WhirlpoolToggle extends StatelessWidget {
                   Switch(
                     value: enabled,
                     onChanged: onToggle,
-                    activeColor: const Color(0xFF4FC3F7),
+                    activeThumbColor: const Color(0xFF4FC3F7),
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                 ],
@@ -1405,7 +1450,7 @@ class _EventRow extends StatelessWidget {
               ),
             ),
             Text(
-              minsRemaining == 0 ? 'Ved kokestart' : '$minsRemaining min igjen',
+              minsRemaining == 0 ? 'Ved kokeslutt' : '$minsRemaining min igjen',
               style: TextStyle(
                   color: isPast ? Colors.white24 : Colors.white38,
                   fontSize: 12),

@@ -5,6 +5,10 @@ import '../models/batch.dart';
 class BatchProvider extends ChangeNotifier {
   List<Batch> _batches = [];
   int _startNumber = 1;
+  bool _loadDamaged = false;
+
+  /// True når deler av loggen ikke kunne leses ved oppstart.
+  bool get loadDamaged => _loadDamaged;
 
   List<Batch> get batches => List.unmodifiable(_batches);
   int get startNumber => _startNumber;
@@ -20,11 +24,13 @@ class BatchProvider extends ChangeNotifier {
     _startNumber = prefs.getInt('batch_start_number') ?? 1;
     final jsonStr = prefs.getString('batches');
     if (jsonStr != null) {
-      try {
-        _batches = Batch.listFromJson(jsonStr);
-        _batches.sort((a, b) => b.date.compareTo(a.date));
-      } catch (_) {
-        _batches = [];
+      final result = Batch.listFromJson(jsonStr);
+      _batches = result.batches..sort((a, b) => b.date.compareTo(a.date));
+      _loadDamaged = result.damaged;
+      // Ta vare på originalen før neste lagring skriver over den.
+      // Aldri overskriv en eldre kopi.
+      if (result.damaged && prefs.getString('batches_backup') == null) {
+        await prefs.setString('batches_backup', jsonStr);
       }
     }
   }

@@ -208,7 +208,7 @@ class _IbuScreenState extends State<IbuScreen> {
                                     minutes: 0));
                               }
                             }),
-                            activeColor: const Color(0xFF80CBC4),
+                            activeThumbColor: const Color(0xFF80CBC4),
                             materialTapTargetSize:
                                 MaterialTapTargetSize.shrinkWrap,
                           ),

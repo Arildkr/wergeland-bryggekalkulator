@@ -119,7 +119,7 @@ class HomeScreen extends StatelessWidget {
                 _Section('TILSETNINGER'),
                 CalcCard(
                   title: 'ABV fra sukker',
-                  subtitle: 'Alkoholøkning ved tilsatt sukker eller DME',
+                  subtitle: 'Alkoholøkning ved tilsatt sukker',
                   icon: Icons.science_outlined,
                   iconColor: Color(0xFFFFB74D),
                   onTap: () => _push(context, const SugarScreen()),
@@ -127,7 +127,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 CalcCard(
                   title: 'ABV fra sprit',
-                  subtitle: 'Alkoholøkning ved tilsatt sprit',
+                  subtitle: 'Ny alkoholprosent etter tilsatt sprit',
                   icon: Icons.local_bar_outlined,
                   iconColor: Color(0xFFCE93D8),
                   onTap: () => _push(context, const SpiritScreen()),

@@ -268,7 +268,7 @@ class _StrikeWaterTabState extends State<_StrikeWaterTab> {
                         height: 1)),
                 const SizedBox(height: 6),
                 Text(
-                  'Varm vannet til ${_strikeTemp.toStringAsFixed(1)} °C\nbefore du mesker inn malten',
+                  'Varm vannet til ${_strikeTemp.toStringAsFixed(1)} °C\nfør du mesker inn malten',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white30, fontSize: 12),
                 ),

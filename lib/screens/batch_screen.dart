@@ -24,14 +24,35 @@ class BatchScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: batches.isEmpty
-          ? _EmptyBatchState()
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: batches.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (ctx, i) => _BatchCard(batch: batches[i]),
+      body: Column(
+        children: [
+          if (provider.loadDamaged)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Noen batcher kunne ikke leses. En kopi av den opprinnelige '
+                'loggen er tatt vare på.',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
             ),
+          Expanded(
+            child: batches.isEmpty
+                ? _EmptyBatchState()
+                : ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: batches.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (ctx, i) => _BatchCard(batch: batches[i]),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 

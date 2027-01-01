@@ -1,5 +1,31 @@
 # Versjonslogg — Wergeland bryggekalkulator
 
+## 1.1.2 — Feilretting
+
+### Kalkulatorer
+- IBU: bitterhet fra kokehumle viste 100 ganger for lave verdier
+- Strikevann: brukte konstanten for quart/pund og ga flere grader for kaldt vann
+- Hydrometer: temperaturkorreksjonen regnet Celsius som Fahrenheit
+- Batcher som versjon 1.0.0 lagret med feil OG fra refraktometer, rettes automatisk
+- Kalorier: bruker nå reell ekstrakt (var rundt 13 % for lavt)
+- Sprit: tar hensyn til ølets styrke og at spriten øker volumet
+- Nullstill flytter nå også hjulene i ABV-kalkulatoren
+
+### Bryggedagstimer
+- Går etter klokka, og stemmer også når skjermen har vært av
+- Varsler planlegges i Android og kommer selv om appen er lukket
+- Bryggedagen huskes hvis appen lukkes
+- «Humle (60 min)» varsles med 60 minutter igjen også ved lengre kok
+- Egne tilsetninger beholdes når koketiden endres
+- Spør før en pågående timer nullstilles
+
+### Annet
+- Home Assistant (MQTT) manglet nettilgang i utgitt versjon
+- Én uleselig batch tar ikke lenger med seg hele loggen
+- Appen heter nå «Bryggekalkulator» på hjemskjermen
+
+---
+
 ## 1.1.1 (2026-03-31) — Feilrettinger
 
 ### Feilrettinger

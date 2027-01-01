@@ -81,7 +81,9 @@ class _StepperInputState extends State<StepperInput> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 widget.label,
@@ -90,14 +92,12 @@ class _StepperInputState extends State<StepperInput> {
                     fontSize: 12,
                     letterSpacing: 0.5),
               ),
-              if (widget.helperText != null) ...[
-                const SizedBox(width: 6),
+              if (widget.helperText != null)
                 Text(
                   widget.helperText!,
                   style: const TextStyle(
                       color: Colors.white24, fontSize: 11),
                 ),
-              ],
             ],
           ),
           const SizedBox(height: 10),
