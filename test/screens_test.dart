@@ -153,7 +153,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('SG').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Lagre batch'));
+    await tester.tap(find.byTooltip('Lagre brygg'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lagre'));
     await tester.pumpAndSettle();

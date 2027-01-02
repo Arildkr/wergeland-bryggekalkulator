@@ -1,17 +1,56 @@
 import 'package:flutter/material.dart';
+import '../models/batch.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
 import '../widgets/number_dialog.dart';
+import '../widgets/brew_link.dart';
 import '../widgets/stepper_input.dart';
 
 class IbuScreen extends StatefulWidget {
-  const IbuScreen({super.key});
+  /// Brygget tallene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const IbuScreen({super.key, this.brewId});
 
   @override
   State<IbuScreen> createState() => _IbuScreenState();
 }
 
-class _IbuScreenState extends State<IbuScreen> {
+class _IbuScreenState extends State<IbuScreen>
+    with BrewLinked {
+  @override
+  String? get requestedBrewId => widget.brewId;
+
+  @override
+  void readBrew(Batch b) {
+    _volumeL = (b.volumeL ?? _volumeL).clamp(5, 200);
+    _ogSG = b.og.clamp(1.020, 1.120);
+    _evapL = (b.evapL ?? _evapL).clamp(0, 15);
+    if (b.hops.isNotEmpty) {
+      _hops
+        ..clear()
+        ..addAll(b.hops.map(_HopAddition.from));
+    }
+    _useWhirlpool = b.useWhirlpool;
+    _wpTempC = (b.whirlpoolTempC ?? _wpTempC).clamp(71, 99);
+    _wpStandMinutes = (b.whirlpoolMinutes ?? _wpStandMinutes).clamp(5, 60);
+    _wpHops
+      ..clear()
+      ..addAll(b.whirlpoolHops.map(_HopAddition.from));
+  }
+
+  @override
+  Batch writeBrew(Batch b) => b.copyWith(
+        volumeL: _volumeL,
+        og: _ogSG == b.og.clamp(1.020, 1.120) ? null : _ogSG,
+        evapL: _evapL,
+        hops: [for (final h in _hops) h.toHop()],
+        useWhirlpool: _useWhirlpool,
+        whirlpoolTempC: _wpTempC,
+        whirlpoolMinutes: _wpStandMinutes,
+        whirlpoolHops: [for (final h in _wpHops) h.toHop()],
+      );
+
   double _volumeL = 20.0;
   double _ogSG = 1.050;
   double _evapL = 3.0;
@@ -55,13 +94,14 @@ class _IbuScreenState extends State<IbuScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return brewGuard(Scaffold(
+      bottomNavigationBar: brewBar(),
       appBar: AppBar(
         title: const Text('IBU-kalkulator'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {
+            onPressed: () => resetValues(() {
               _volumeL = 20.0;
               _ogSG = 1.050;
               _evapL = 3.0;
@@ -196,7 +236,7 @@ class _IbuScreenState extends State<IbuScreen> {
                       _useWhirlpool = !_useWhirlpool;
                       if (_useWhirlpool && _wpHops.isEmpty) {
                         _wpHops.add(_HopAddition(
-                            name: 'WP-humle 1', grams: 50, aa: 10.0, minutes: 0));
+                            name: 'Whirlpoolhumle 1', grams: 50, aa: 10.0, minutes: 0));
                       }
                     }),
                     child: Padding(
@@ -208,7 +248,7 @@ class _IbuScreenState extends State<IbuScreen> {
                               color: Color(0xFF80CBC4), size: 16),
                           const SizedBox(width: 8),
                           const Expanded(
-                            child: Text('Whirlpool / Hop Stand',
+                            child: Text('Humle i whirlpool',
                                 style: TextStyle(
                                     color: Colors.white70,
                                     fontSize: 13,
@@ -220,7 +260,7 @@ class _IbuScreenState extends State<IbuScreen> {
                               _useWhirlpool = v;
                               if (v && _wpHops.isEmpty) {
                                 _wpHops.add(_HopAddition(
-                                    name: 'WP-humle 1',
+                                    name: 'Whirlpoolhumle 1',
                                     grams: 50,
                                     aa: 10.0,
                                     minutes: 0));
@@ -260,7 +300,7 @@ class _IbuScreenState extends State<IbuScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: _WpParam(
-                                  label: 'STAND (MIN)',
+                                  label: 'TREKKTID (MIN)',
                                   value: _wpStandMinutes,
                                   step: 5,
                                   min: 5,
@@ -274,15 +314,15 @@ class _IbuScreenState extends State<IbuScreen> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Effektiv kokfaktor: ${(whirlpoolTempFactor(_wpTempC) * 100).toStringAsFixed(0)}% '
-                            '→ ~${(_wpStandMinutes * whirlpoolTempFactor(_wpTempC)).toStringAsFixed(0)} eff. min',
+                            '${_wpStandMinutes.toStringAsFixed(0)} min ved ${_wpTempC.toStringAsFixed(0)} °C gir like mye bitterhet som '
+                            '${(_wpStandMinutes * whirlpoolTempFactor(_wpTempC)).toStringAsFixed(0)} min koking',
                             style: const TextStyle(
                                 color: Colors.white38, fontSize: 11),
                           ),
                           const SizedBox(height: 14),
                           Row(
                             children: [
-                              const Text('WP-TILSETNINGER',
+                              const Text('HUMLE I WHIRLPOOL',
                                   style: TextStyle(
                                       color: Colors.white38,
                                       fontSize: 11,
@@ -292,7 +332,7 @@ class _IbuScreenState extends State<IbuScreen> {
                                 onTap: () => setState(() =>
                                     _wpHops.add(_HopAddition(
                                         name:
-                                            'WP-humle ${_wpHops.length + 1}',
+                                            'Whirlpoolhumle ${_wpHops.length + 1}',
                                         grams: 30,
                                         aa: 10.0,
                                         minutes: 0))),
@@ -430,7 +470,7 @@ class _IbuScreenState extends State<IbuScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   String _ibuDesc(double ibu) {
@@ -688,6 +728,11 @@ class _HopAddition {
     required this.aa,
     required this.minutes,
   });
+
+  factory _HopAddition.from(Hop h) => _HopAddition(
+      name: h.name, grams: h.grams, aa: h.aa, minutes: h.minutes);
+
+  Hop toHop() => Hop(name: name, grams: grams, aa: aa, minutes: minutes);
 }
 
 // ── Hop-rad widget ─────────────────────────────────────────────────────────────

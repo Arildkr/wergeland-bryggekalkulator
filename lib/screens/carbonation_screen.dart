@@ -1,17 +1,47 @@
 import 'package:flutter/material.dart';
+import '../models/batch.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
+import '../widgets/brew_link.dart';
 import '../widgets/stepper_input.dart';
 
 class CarbonationScreen extends StatefulWidget {
-  const CarbonationScreen({super.key});
+  /// Brygget tallene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const CarbonationScreen({super.key, this.brewId});
 
   @override
   State<CarbonationScreen> createState() => _CarbonationScreenState();
 }
 
 class _CarbonationScreenState extends State<CarbonationScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, BrewLinked {
+  @override
+  String? get requestedBrewId => widget.brewId;
+
+  /// Felles for de to fanene.
+  final _v = _CarbValues();
+
+  @override
+  void readBrew(Batch b) {
+    _v
+      ..volumes = (b.co2Volumes ?? _v.volumes).clamp(1, 4.5)
+      ..tempC = (b.kegTempC ?? _v.tempC).clamp(0, 20)
+      ..days = (b.kegDays ?? _v.days).clamp(1, 14)
+      ..fermentTempC = (b.fermentTempC ?? _v.fermentTempC).clamp(5, 30)
+      ..batchL = (b.volumeL ?? _v.batchL).clamp(1, 200);
+  }
+
+  @override
+  Batch writeBrew(Batch b) => b.copyWith(
+        co2Volumes: _v.volumes,
+        kegTempC: _v.tempC,
+        kegDays: _v.days,
+        fermentTempC: _v.fermentTempC,
+        volumeL: _v.batchL,
+      );
+
   late TabController _tabs;
 
   @override
@@ -28,7 +58,8 @@ class _CarbonationScreenState extends State<CarbonationScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return brewGuard(Scaffold(
+      bottomNavigationBar: brewBar(),
       appBar: AppBar(
         title: const Text('Karbonering'),
         bottom: TabBar(
@@ -40,34 +71,40 @@ class _CarbonationScreenState extends State<CarbonationScreen>
               const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
           tabs: const [
             Tab(text: 'Trykk\n(CO₂-gass)'),
-            Tab(text: 'Sukker-\npriming'),
+            Tab(text: 'Sukker\n(på flaske)'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabs,
-        children: const [
-          _ForcedCarbTab(),
-          _PrimingTab(),
+        children: [
+          _ForcedCarbTab(_v, () => setState(() {})),
+          _PrimingTab(_v, () => setState(() {})),
         ],
       ),
-    );
+    ));
   }
+}
+
+class _CarbValues {
+  double volumes = 2.4;
+  double tempC = 4.0;
+  int days = 14;
+  double fermentTempC = 20.0;
+  double batchL = 20.0;
 }
 
 // ── Tab 1: Trykk-karbonering ──────────────────────────────────────────────────
 
-class _ForcedCarbTab extends StatefulWidget {
-  const _ForcedCarbTab();
+class _ForcedCarbTab extends StatelessWidget {
+  final _CarbValues v;
+  final VoidCallback onChanged;
 
-  @override
-  State<_ForcedCarbTab> createState() => _ForcedCarbTabState();
-}
+  const _ForcedCarbTab(this.v, this.onChanged);
 
-class _ForcedCarbTabState extends State<_ForcedCarbTab> {
-  double _tempC = 4.0;
-  double _volumes = 2.4;
-  int _days = 14;
+  double get _tempC => v.tempC;
+  double get _volumes => v.volumes;
+  int get _days => v.days;
 
   double get _psi => timedCarbPSI(_tempC, _volumes, _days);
   double get _bar => timedCarbBar(_tempC, _volumes, _days);
@@ -84,14 +121,14 @@ class _ForcedCarbTabState extends State<_ForcedCarbTab> {
         children: [
           _InfoBox(
             _isBurst
-                ? 'Burst-karbonering: høyt trykk i kort tid. Rist/rull fatet flere ganger daglig.'
+                ? 'Hurtigkarbonering: høyt trykk i kort tid. Rist/rull fatet flere ganger daglig.'
                 : _needsAgitation
                     ? 'Høyere trykk kompenserer for kortere tid. Rull fatet litt daglig.'
-                    : 'Set & forget: sett ønsket trykk og la fatet stå i 10–14 dager.',
+                    : 'Den rolige måten: sett ønsket trykk og la fatet stå i 10–14 dager.',
           ),
           const SizedBox(height: 20),
           StepperInput(
-            label: 'ØNSKET CO₂ (volumes)',
+            label: 'ØNSKET CO₂ (volumer)',
             value: _volumes,
             step: 0.1,
             min: 1.0,
@@ -99,7 +136,10 @@ class _ForcedCarbTabState extends State<_ForcedCarbTab> {
             unit: 'vol',
             decimals: 1,
             presets: const [1.8, 2.0, 2.2, 2.5, 2.7, 3.0, 3.5],
-            onChanged: (v) => setState(() => _volumes = v),
+            onChanged: (n) {
+              v.volumes = n;
+              onChanged();
+            },
           ),
           const SizedBox(height: 8),
           _StyleGuide(volumes: _volumes),
@@ -113,7 +153,10 @@ class _ForcedCarbTabState extends State<_ForcedCarbTab> {
             unit: '°C',
             decimals: 1,
             presets: const [0, 2, 4, 6, 8, 10, 12],
-            onChanged: (v) => setState(() => _tempC = v),
+            onChanged: (n) {
+              v.tempC = n;
+              onChanged();
+            },
           ),
           const SizedBox(height: 16),
           StepperInput(
@@ -125,7 +168,10 @@ class _ForcedCarbTabState extends State<_ForcedCarbTab> {
             unit: _days == 1 ? 'dag' : 'dager',
             decimals: 0,
             presets: const [1, 2, 3, 5, 7, 10, 14],
-            onChanged: (v) => setState(() => _days = v.round()),
+            onChanged: (n) {
+              v.days = n.round();
+              onChanged();
+            },
           ),
           const SizedBox(height: 28),
           // Resultat
@@ -200,17 +246,15 @@ class _ForcedCarbTabState extends State<_ForcedCarbTab> {
 
 // ── Tab 2: Sukkerpriming ──────────────────────────────────────────────────────
 
-class _PrimingTab extends StatefulWidget {
-  const _PrimingTab();
+class _PrimingTab extends StatelessWidget {
+  final _CarbValues v;
+  final VoidCallback onChanged;
 
-  @override
-  State<_PrimingTab> createState() => _PrimingTabState();
-}
+  const _PrimingTab(this.v, this.onChanged);
 
-class _PrimingTabState extends State<_PrimingTab> {
-  double _batchL = 20.0;
-  double _volumes = 2.4;
-  double _fermentTempC = 20.0;
+  double get _batchL => v.batchL;
+  double get _volumes => v.volumes;
+  double get _fermentTempC => v.fermentTempC;
 
   double get _sucrose => primingSucroseGrams(
       targetVolumes: _volumes,
@@ -232,12 +276,12 @@ class _PrimingTabState extends State<_PrimingTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _InfoBox(
-            'Beregner primingsukker basert på resterende CO₂ fra gjæringen. '
+            'Sukkermengden tar hensyn til CO₂ som er igjen etter gjæringen. '
             'Bruk gjæringstemperaturen — ikke kjøleskapstemperaturen.',
           ),
           const SizedBox(height: 20),
           StepperInput(
-            label: 'ØNSKET CO₂ (volumes)',
+            label: 'ØNSKET CO₂ (volumer)',
             value: _volumes,
             step: 0.1,
             min: 1.0,
@@ -245,7 +289,10 @@ class _PrimingTabState extends State<_PrimingTab> {
             unit: 'vol',
             decimals: 1,
             presets: const [1.8, 2.0, 2.2, 2.5, 2.7, 3.0, 3.5],
-            onChanged: (v) => setState(() => _volumes = v),
+            onChanged: (n) {
+              v.volumes = n;
+              onChanged();
+            },
           ),
           const SizedBox(height: 8),
           _StyleGuide(volumes: _volumes),
@@ -259,11 +306,14 @@ class _PrimingTabState extends State<_PrimingTab> {
             unit: '°C',
             decimals: 0,
             presets: const [10, 12, 15, 18, 20, 22],
-            onChanged: (v) => setState(() => _fermentTempC = v),
+            onChanged: (n) {
+              v.fermentTempC = n;
+              onChanged();
+            },
           ),
           const SizedBox(height: 16),
           StepperInput(
-            label: 'BATCHVOLUM',
+            label: 'VOLUM',
             value: _batchL,
             step: 1.0,
             min: 1.0,
@@ -271,7 +321,10 @@ class _PrimingTabState extends State<_PrimingTab> {
             unit: 'liter',
             decimals: 0,
             presets: const [20, 25, 30, 40, 50, 65, 100],
-            onChanged: (v) => setState(() => _batchL = v),
+            onChanged: (n) {
+              v.batchL = n;
+              onChanged();
+            },
           ),
           const SizedBox(height: 24),
           // Resterende CO2

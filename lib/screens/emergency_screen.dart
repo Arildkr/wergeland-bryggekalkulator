@@ -40,7 +40,7 @@ class _EmergencyScreenState extends State<EmergencyScreen>
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
           tabs: const [
             Tab(text: 'Vørter-\njustering'),
-            Tab(text: 'Strike\nwater'),
+            Tab(text: 'Strike-\nvann'),
             Tab(text: 'Hydrometer-\ntemp'),
           ],
         ),
@@ -211,7 +211,7 @@ class _StrikeWaterTabState extends State<_StrikeWaterTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('MESKE-RATIO',
+                const Text('VANN PER KILO MALT',
                     style: TextStyle(
                         color: Colors.white54,
                         fontSize: 12,

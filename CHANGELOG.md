@@ -1,5 +1,18 @@
 # Versjonslogg — Wergeland bryggekalkulator
 
+## 1.2.0 — Ett brygg gjennom hele appen
+
+- Lag et brygg, så henter vann, humle, gjær og karbonering tallene derfra.
+  Kalkulatorene virker fortsatt uten brygg
+- Humlen fra brygget kommer rett inn i timeren, også det som skal i whirlpool
+- Gjæringslogg: målinger av SG og temperatur med kurve, og beskjed når SG har
+  stått stille i to dager
+- Sikkerhetskopi: lagre bryggloggen til en fil og hent den inn igjen
+- Norske ord i stedet for engelske, også i kalender og klokke
+- Nødhjelp: målt og ønsket OG var merket «FG»
+
+---
+
 ## 1.1.4 — Varsellinje og Home Assistant
 
 - Varsellinje med nedtelling og klokkeslett for tilsetningene mens timeren går

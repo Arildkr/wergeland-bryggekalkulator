@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/batch_provider.dart';
@@ -7,6 +8,7 @@ import 'providers/mqtt_provider.dart';
 import 'screens/timer_screen.dart';
 import 'services/brew_notifications.dart';
 import 'theme.dart';
+import 'widgets/shell_tab.dart';
 import 'screens/home_screen.dart';
 import 'screens/batch_screen.dart';
 
@@ -46,21 +48,17 @@ class WergelandApp extends StatelessWidget {
     return MaterialApp(
       title: 'Wergeland bryggekalkulator',
       theme: AppTheme.darkTheme,
+      locale: const Locale('nb'),
+      supportedLocales: const [Locale('nb')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: const MainShell(),
       debugShowCheckedModeBanner: false,
     );
   }
 }
 
-class MainShell extends StatefulWidget {
+class MainShell extends StatelessWidget {
   const MainShell({super.key});
-
-  @override
-  State<MainShell> createState() => _MainShellState();
-}
-
-class _MainShellState extends State<MainShell> {
-  int _currentIndex = 0;
 
   static const _screens = [
     HomeScreen(),
@@ -70,14 +68,16 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ValueListenableBuilder(
+      valueListenable: shellTab,
+      builder: (context, index, _) => Scaffold(
       body: IndexedStack(
-        index: _currentIndex,
+        index: index,
         children: _screens,
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (i) => setState(() => _currentIndex = i),
+        selectedIndex: index,
+        onDestinationSelected: (i) => shellTab.value = i,
         backgroundColor: AppTheme.surface,
         indicatorColor: AppTheme.amber.withValues(alpha: 0.2),
         destinations: const [
@@ -94,9 +94,10 @@ class _MainShellState extends State<MainShell> {
           NavigationDestination(
             icon: Icon(Icons.list_alt_outlined),
             selectedIcon: Icon(Icons.list_alt, color: AppTheme.amber),
-            label: 'Batch-logg',
+            label: 'Brygglogg',
           ),
         ],
+      ),
       ),
     );
   }

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/batch.dart';
 import '../models/brew_session.dart';
+import '../providers/batch_provider.dart';
 import '../providers/mqtt_provider.dart';
 import '../services/brew_notifications.dart';
 import '../theme.dart';
@@ -27,6 +29,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
 
   final _notifications = BrewNotifications.instance;
   final _batchNameCtrl = TextEditingController();
+  late final _brews = context.read<BatchProvider>();
 
   BrewSession _session = BrewSession();
   bool _loaded = false;
@@ -43,12 +46,14 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _brews.addListener(_syncBrew);
     _restore();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _brews.removeListener(_syncBrew);
     _ticker?.cancel();
     _batchNameCtrl.dispose();
     super.dispose();
@@ -85,6 +90,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       _batchNameCtrl.text = _session.batchName;
       _loaded = true;
     });
+    _syncBrew();
     _tick();
     // Android sletter planlagte varsler hvis appen tvangsstoppes
     if (_session.running) {
@@ -106,6 +112,28 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   void _update(VoidCallback change) {
     setState(change);
     _save();
+  }
+
+  // ── Brygget som er i bruk ──────────────────────────────────────────────────
+
+  /// Holder timeren i takt med brygget til koket starter. Tilsetninger brukeren
+  /// selv har endret, røres ikke.
+  void _syncBrew() {
+    if (!mounted || !_loaded || _phase != BrewPhase.setup) return;
+    final b = _brews.active;
+    if (_session.customEvents) {
+      setState(() {}); // knappen for å hente humle kan ha blitt aktuell
+    } else if (b != null) {
+      if (_session.brewKey != BrewSession.keyFor(b)) _useBrew(b);
+    } else if (_session.brewId != null) {
+      _update(_session.reset);
+      _batchNameCtrl.clear();
+    }
+  }
+
+  void _useBrew(Batch b) {
+    _update(() => _session.useBrew(b));
+    _batchNameCtrl.text = b.name;
   }
 
   // ── Klokke og varsler ──────────────────────────────────────────────────────
@@ -146,7 +174,9 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   String _message(BrewAlert a) => switch (a.kind) {
         BrewAlertKind.event => a.event!.name,
         BrewAlertKind.boilDone => _useWhirlpool
-            ? 'Koking ferdig! Klar for whirlpool 🌀'
+            ? _session.whirlpoolHops.isEmpty
+                ? 'Koking ferdig! Klar for whirlpool 🌀'
+                : 'Koking ferdig! I whirlpool: ${_session.whirlpoolHops.join(' + ')} 🌀'
             : 'Koking ferdig! 🍺',
         BrewAlertKind.whirlpoolDone => 'Whirlpool ferdig! Tid for kjøling 🍺',
       };
@@ -232,6 +262,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   // ── Handlinger ─────────────────────────────────────────────────────────────
 
   void _startBoil() {
+    final id = _session.brewId;
+    if (id != null) {
+      _brews.change(
+          id, (b) => b.brewedAt == null ? b.copyWith(brewedAt: widget.now()) : b);
+    }
     _update(() => _session.startBoil(widget.now()));
     _publishMqtt('start', 'Koking startet ($_boilMinutes min)',
         {'total_minutter': _boilMinutes});
@@ -269,6 +304,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       _session.reset();
       _batchNameCtrl.clear();
     });
+    _syncBrew();
     _syncTicker();
     _syncNotifications();
   }
@@ -415,10 +451,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final mqtt = context.watch<MqttProvider>();
+    final brew = _brews.active;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Bryggedag-timer'),
+        title: const Text('Bryggedagstimer'),
         automaticallyImplyLeading: false,
         actions: [
           if (_phase != BrewPhase.setup && _phase != BrewPhase.allDone)
@@ -474,13 +511,28 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 },
                 style: const TextStyle(color: Colors.white),
                 decoration: const InputDecoration(
-                  labelText: 'Batch-navn (valgfritt)',
+                  labelText: 'Navn på brygget (valgfritt)',
                   prefixIcon: Icon(Icons.sports_bar_outlined,
                       color: Colors.white30, size: 18),
                   contentPadding:
                       EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 ),
               ),
+              if (brew != null && brew.hops.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _session.brewKey == BrewSession.keyFor(brew) &&
+                          !_session.customEvents
+                      ? Text('Humlen er hentet fra ${brew.name}.',
+                          style: const TextStyle(
+                              color: Colors.white54, fontSize: 12))
+                      : OutlinedButton.icon(
+                          onPressed: () => _useBrew(brew),
+                          icon: const Icon(Icons.grass_outlined, size: 18),
+                          label: Text('Hent humle fra ${brew.name}',
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                ),
               const SizedBox(height: 20),
             ],
 
@@ -558,6 +610,15 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
               // Whirlpool-seksjon etter kok (kun hvis aktivert)
               if (_phase == BrewPhase.boilDone && _useWhirlpool) ...[
                 const SizedBox(height: 24),
+                if (_session.whirlpoolHops.isNotEmpty) ...[
+                  Text('Tilsett nå: ${_session.whirlpoolHops.join(' + ')}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 16),
+                ],
                 _WhirlpoolSetup(
                   wpMinutes: _wpMinutes,
                   onTapTime: _showWpTimePicker,

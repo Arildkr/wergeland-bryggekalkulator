@@ -48,7 +48,7 @@ class _SugarScreenState extends State<SugarScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHSTØRRELSE',
+              label: 'VOLUM',
               value: _batchL,
               step: 1.0,
               min: 1.0,

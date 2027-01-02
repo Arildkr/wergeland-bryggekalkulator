@@ -135,7 +135,7 @@ class _GravityDrumPickerState extends State<GravityDrumPicker> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    widget.label.startsWith('ORIGINAL') ? 'OG' : 'FG',
+                    widget.label.contains('OG') ? 'OG' : 'FG',
                     style: const TextStyle(
                       color: AppTheme.amber,
                       fontSize: 14,

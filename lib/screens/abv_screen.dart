@@ -8,13 +8,17 @@ import '../models/batch.dart';
 import '../providers/batch_provider.dart';
 
 class AbvScreen extends StatefulWidget {
-  const AbvScreen({super.key});
+  /// Brygget målingene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const AbvScreen({super.key, this.brewId});
 
   @override
   State<AbvScreen> createState() => _AbvScreenState();
 }
 
 class _AbvScreenState extends State<AbvScreen> {
+  String? _brewId;
   double _og = 1.050;
   double _fg = 1.010;
   bool _useRefractometer = false;
@@ -46,6 +50,19 @@ class _AbvScreenState extends State<AbvScreen> {
   @override
   void initState() {
     super.initState();
+    final provider = context.read<BatchProvider>();
+    final b =
+        widget.brewId == null ? provider.active : provider.byId(widget.brewId);
+    if (b != null) {
+      _brewId = b.id;
+      final isSG = context.read<SettingsProvider>().isSG;
+      double show(double sg) => isSG ? sg : sgToPlato(sg);
+      // Før gjæringen er i gang, er siste måling lik OG og gir ingen ABV
+      final last = b.readings.isEmpty ? null : b.readings.last.sg;
+      final fg = b.fg ?? (last != null && last < b.og - 0.0015 ? last : 1.010);
+      _og = show(b.og.clamp(1.0, 1.299));
+      _fg = show(fg.clamp(1.0, 1.299));
+    }
     _calculate();
   }
 
@@ -105,15 +122,54 @@ class _AbvScreenState extends State<AbvScreen> {
     final ogSG = _ogSG;
     final fgSG = _fgSG;
 
+    final linked = batchProvider.byId(_brewId);
+    if (linked != null) {
+      final into = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppTheme.surface,
+          title:
+              const Text('Lagre målingene', style: TextStyle(color: Colors.white)),
+          content: Text(
+              'Lagre OG ${ogSG.toStringAsFixed(3)} og FG ${fgSG.toStringAsFixed(3)} '
+              'i «${linked.name}»? Da regnes brygget som ferdig gjæret.',
+              style: const TextStyle(color: Colors.white70)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Nytt brygg',
+                  style: TextStyle(color: Colors.white54)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Lagre'),
+            ),
+          ],
+        ),
+      );
+      if (into == null || !mounted) return;
+      if (into) {
+        final messenger = ScaffoldMessenger.of(context);
+        await batchProvider.change(
+            linked.id, (b) => b.withGravity(og: ogSG, fg: fgSG));
+        messenger.showSnackBar(SnackBar(
+          content: Text('Lagret i ${linked.name}'),
+          backgroundColor: AppTheme.surface,
+          behavior: SnackBarBehavior.floating,
+        ));
+        return;
+      }
+    }
+
     final nextNumber = batchProvider.nextBatchNumber;
-    final nameCtrl = TextEditingController(text: 'Batch #$nextNumber');
+    final nameCtrl = TextEditingController(text: 'Brygg #$nextNumber');
     final notesCtrl = TextEditingController();
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('Lagre batch',
+        title: const Text('Lagre brygg',
             style: TextStyle(color: Colors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -159,7 +215,7 @@ class _AbvScreenState extends State<AbvScreen> {
             id: DateTime.now().millisecondsSinceEpoch.toString(),
             number: nextNumber,
             name: nameCtrl.text.trim().isEmpty
-                ? 'Batch #$nextNumber'
+                ? 'Brygg #$nextNumber'
                 : nameCtrl.text.trim(),
             date: DateTime.now(),
             og: ogSG,
@@ -185,13 +241,13 @@ class _AbvScreenState extends State<AbvScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ABV kalkulator'),
+        title: const Text('ABV-kalkulator'),
         actions: [
           if (_abv != null)
             IconButton(
               icon: const Icon(Icons.save_outlined),
               onPressed: _saveBatch,
-              tooltip: 'Lagre batch',
+              tooltip: 'Lagre brygg',
             ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -245,7 +301,7 @@ class _AbvScreenState extends State<AbvScreen> {
             const SizedBox(height: 24),
             GravityDrumPicker(
               key: ValueKey('og_${drumIsSG}_${_useRefractometer}_$_resetCount'),
-              label: 'ORIGINAL GRAVITY (OG)',
+              label: 'OG (før gjæring)',
               initialValue: _og,
               isSG: drumIsSG,
               unitLabel: null,
@@ -258,8 +314,8 @@ class _AbvScreenState extends State<AbvScreen> {
             GravityDrumPicker(
               key: ValueKey('fg_${drumIsSG}_${_useRefractometer}_$_resetCount'),
               label: _useRefractometer
-                  ? 'FINAL GRAVITY (FG) — avlest ${isSG ? 'SG' : 'Brix'}'
-                  : 'FINAL GRAVITY (FG)',
+                  ? 'FG (etter gjæring) — avlest ${isSG ? 'SG' : 'Brix'}'
+                  : 'FG (etter gjæring)',
               initialValue: _fg,
               isSG: drumIsSG,
               unitLabel: null,

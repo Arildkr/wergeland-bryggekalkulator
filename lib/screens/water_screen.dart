@@ -1,16 +1,45 @@
 import 'package:flutter/material.dart';
+import '../models/batch.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
+import '../widgets/brew_link.dart';
 import '../widgets/stepper_input.dart';
 
 class WaterScreen extends StatefulWidget {
-  const WaterScreen({super.key});
+  /// Brygget tallene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const WaterScreen({super.key, this.brewId});
 
   @override
   State<WaterScreen> createState() => _WaterScreenState();
 }
 
-class _WaterScreenState extends State<WaterScreen> {
+class _WaterScreenState extends State<WaterScreen>
+    with BrewLinked {
+  @override
+  String? get requestedBrewId => widget.brewId;
+
+  @override
+  void readBrew(Batch b) {
+    _maltKg = (b.maltKg ?? _maltKg).clamp(1, 60);
+    _batchL = (b.volumeL ?? _batchL).clamp(5, 200);
+    _ratio = (b.mashRatio ?? _ratio).clamp(2, 4);
+    _evapL = (b.evapL ?? _evapL).clamp(0, 15);
+    _absorptionPerKg = (b.absorptionPerKg ?? _absorptionPerKg).clamp(0.5, 1.2);
+    _trubL = (b.trubL ?? _trubL).clamp(0, 5);
+  }
+
+  @override
+  Batch writeBrew(Batch b) => b.copyWith(
+        maltKg: _maltKg,
+        volumeL: _batchL,
+        mashRatio: _ratio,
+        evapL: _evapL,
+        absorptionPerKg: _absorptionPerKg,
+        trubL: _trubL,
+      );
+
   double _maltKg = 5.0;
   double _batchL = 20.0;
   double _ratio = 2.5;
@@ -30,13 +59,14 @@ class _WaterScreenState extends State<WaterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return brewGuard(Scaffold(
+      bottomNavigationBar: brewBar(),
       appBar: AppBar(
-        title: const Text('Meskevann & skyllevann'),
+        title: const Text('Meskevann og skyllevann'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {
+            onPressed: () => resetValues(() {
               _maltKg = 5.0;
               _batchL = 20.0;
               _ratio = 2.5;
@@ -65,7 +95,7 @@ class _WaterScreenState extends State<WaterScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHSTØRRELSE (etter kok)',
+              label: 'VOLUM ETTER KOK',
               value: _batchL,
               step: 1.0,
               min: 5.0,
@@ -77,7 +107,7 @@ class _WaterScreenState extends State<WaterScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'TRUB-TAP (kjel)',
+              label: 'TAP I KJELEN (bunnfall)',
               value: _trubL,
               step: 0.5,
               min: 0.0,
@@ -111,7 +141,7 @@ class _WaterScreenState extends State<WaterScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'MESKE-RATIO',
+                    'VANN PER KILO MALT',
                     style: TextStyle(
                         color: Colors.white54,
                         fontSize: 12,
@@ -220,7 +250,7 @@ class _WaterScreenState extends State<WaterScreen> {
             ),
             const SizedBox(height: 12),
             _WaterResult(
-              label: 'Pre-boil volum',
+              label: 'Volum før kok',
               value: _preBoilL,
               icon: Icons.local_fire_department_outlined,
               description: 'Varm vørter i kjelen (inkl. 4% krymping)',
@@ -238,7 +268,7 @@ class _WaterScreenState extends State<WaterScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

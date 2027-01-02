@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/batch.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
 import '../widgets/number_dialog.dart';
+import '../widgets/brew_link.dart';
 import '../widgets/stepper_input.dart';
 
 // Målprofil per ølstil (Ca, Mg, Na, Cl, SO4, HCO3) — alle i mg/L (ppm).
@@ -40,7 +42,7 @@ class _StyleTarget {
 const _styles = [
   _StyleTarget(
     name: 'NEIPA / Hazy',
-    description: 'Myk, juicy — høy Cl, lav SO₄',
+    description: 'Myk og fruktig — høy Cl, lav SO₄',
     ca: 75, mg: 5, na: 15, cl: 100, so4: 50, hco3: 50,
   ),
   _StyleTarget(
@@ -71,13 +73,53 @@ const _styles = [
 ];
 
 class WaterSaltScreen extends StatefulWidget {
-  const WaterSaltScreen({super.key});
+  /// Brygget tallene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const WaterSaltScreen({super.key, this.brewId});
 
   @override
   State<WaterSaltScreen> createState() => _WaterSaltScreenState();
 }
 
-class _WaterSaltScreenState extends State<WaterSaltScreen> {
+class _WaterSaltScreenState extends State<WaterSaltScreen>
+    with BrewLinked {
+  @override
+  String? get requestedBrewId => widget.brewId;
+
+  /// True når vannmengden er regnet ut fra malt og volum i brygget.
+  bool _volumeFromBrew = false;
+
+  @override
+  void readBrew(Batch b) {
+    final water = b.water;
+    _volumeFromBrew = water != null;
+    _volumeL = (water == null
+            ? b.volumeL ?? _volumeL
+            : (water.mash + water.sparge).roundToDouble())
+        .clamp(1, 200);
+    final i = _styles.indexWhere((s) => s.name == b.waterStyle);
+    _selectedStyle = i >= 0 ? i : _styleFor(b.style);
+  }
+
+  // Vannmengden hører til vannkalkulatoren og lagres ikke herfra
+  @override
+  Batch writeBrew(Batch b) =>
+      b.copyWith(waterStyle: _styles[_selectedStyle].name);
+
+  /// Nærmeste vannprofil for et fritt skrevet stilnavn.
+  static int _styleFor(String style) {
+    final s = style.toLowerCase();
+    bool has(List<String> words) => words.any(s.contains);
+    if (has(['neipa', 'hazy'])) return 0;
+    if (has(['ipa', 'bitter'])) return 1;
+    if (has(['pale'])) return 2;
+    if (has(['lager', 'pils'])) return 3;
+    if (has(['belg', 'saison', 'tripel', 'dubbel'])) return 4;
+    if (has(['stout', 'porter'])) return 5;
+    return 0;
+  }
+
   int _selectedStyle = 0;
   double _volumeL = 20.0;
   bool _showManual = false;
@@ -157,14 +199,16 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
     );
     final so4cl = profile.cl > 0 ? profile.so4 / profile.cl : (profile.so4 > 0 ? 99.0 : 0.0);
 
-    return Scaffold(
+    return brewGuard(Scaffold(
+      bottomNavigationBar: brewBar(),
       appBar: AppBar(
         title: const Text('Vannjustering'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {
+            onPressed: () => resetValues(() {
               _volumeL = 20.0;
+              _volumeFromBrew = false;
               _selectedStyle = 0;
               _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
               _showManual = false;
@@ -236,9 +280,16 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
               presets: const [10, 20, 25, 30, 40, 50, 65, 100],
               onChanged: (v) => setState(() {
                 _volumeL = v;
+                _volumeFromBrew = false;
                 _manGypsumG = _manCacl2G = _manMgso4G = _manNahco3G = null;
               }),
             ),
+            if (_volumeFromBrew)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Meskevann og skyllevann i brygget til sammen',
+                    style: TextStyle(color: Colors.white54, fontSize: 12)),
+              ),
             const SizedBox(height: 6),
             _SourceWater(
               values: _tap,
@@ -363,7 +414,7 @@ class _WaterSaltScreenState extends State<WaterSaltScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

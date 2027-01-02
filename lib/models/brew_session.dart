@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'batch.dart';
 
 enum BrewPhase { setup, boiling, boilDone, whirlpool, allDone }
 
@@ -67,6 +68,13 @@ class BrewSession {
   List<TimerEvent> events = TimerEvent.defaults(60);
   bool customEvents = false;
 
+  /// Brygget tilsetningene er hentet fra, og en nøkkel for det som ble hentet.
+  String? brewId;
+  String brewKey = '';
+
+  /// Humle som skal i whirlpool, til beskjeden når koket er ferdig.
+  List<String> whirlpoolHops = [];
+
   /// Når klokka sist ble startet. Null når den står stille.
   DateTime? runningSince;
 
@@ -124,12 +132,60 @@ class BrewSession {
     runningSince = null;
     batchName = '';
     customEvents = false;
+    brewId = null;
+    brewKey = '';
+    whirlpoolHops = [];
     events = TimerEvent.defaults(boilMinutes);
+  }
+
+  /// Det timeren bruker av et brygg. Endres det, må tilsetningene hentes på nytt.
+  static String keyFor(Batch b) => jsonEncode([
+        b.id,
+        b.name,
+        b.useWhirlpool,
+        b.whirlpoolMinutes,
+        for (final h in b.hops) h.toJson(),
+        for (final h in b.whirlpoolHops) h.toJson(),
+      ]);
+
+  /// Henter navn, humle og whirlpool fra brygget. Koketiden forlenges hvis en
+  /// humle skal koke lenger. Humle med samme tid blir én tilsetning.
+  void useBrew(Batch b) {
+    brewId = b.id;
+    brewKey = keyFor(b);
+    batchName = b.name;
+    customEvents = false;
+    for (final h in b.hops) {
+      if (h.minutes > boilMinutes) boilMinutes = h.minutes;
+    }
+    final byTime = <int, List<String>>{};
+    for (final h in b.hops) {
+      (byTime[h.minutes] ??= []).add(h.label);
+    }
+    final times = byTime.keys.toList()..sort((a, b) => b.compareTo(a));
+    events = b.hops.isEmpty
+        ? TimerEvent.defaults(boilMinutes)
+        : [
+            for (final m in times)
+              TimerEvent(
+                id: 'b$m',
+                name: '${byTime[m]!.join(' + ')} ($m min)',
+                atMinute: boilMinutes - m,
+              ),
+          ];
+    whirlpoolHops = [
+      if (b.useWhirlpool)
+        for (final h in b.whirlpoolHops) h.label,
+    ];
+    if (whirlpoolHops.isNotEmpty) {
+      useWhirlpool = true;
+      whirlpoolMinutes = (b.whirlpoolMinutes ?? 20).round();
+    }
   }
 
   /// Endrer koketid. Egne tilsetninger beholdes med samme antall minutter igjen.
   void setBoilMinutes(int minutes) {
-    if (customEvents) {
+    if (customEvents || events.any((e) => e.id.startsWith('b'))) {
       for (final e in events) {
         final left = boilMinutes - e.atMinute;
         e.atMinute = (minutes - left).clamp(0, minutes);
@@ -189,6 +245,9 @@ class BrewSession {
         'useWhirlpool': useWhirlpool,
         'batchName': batchName,
         'customEvents': customEvents,
+        if (brewId != null) 'brewId': brewId,
+        'brewKey': brewKey,
+        'whirlpoolHops': whirlpoolHops,
         'events': [for (final e in events) e.toJson()],
         'runningSince': runningSince?.millisecondsSinceEpoch,
         'bankedMs': banked.inMilliseconds,
@@ -207,6 +266,9 @@ class BrewSession {
         ..useWhirlpool = j['useWhirlpool'] as bool
         ..batchName = j['batchName'] as String
         ..customEvents = j['customEvents'] as bool
+        ..brewId = j['brewId'] as String?
+        ..brewKey = j['brewKey'] as String? ?? ''
+        ..whirlpoolHops = [...?(j['whirlpoolHops'] as List?)?.cast<String>()]
         ..events = [
           for (final e in j['events'] as List)
             TimerEvent.fromJson(e as Map<String, dynamic>)

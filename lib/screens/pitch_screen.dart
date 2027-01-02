@@ -1,34 +1,60 @@
 import 'package:flutter/material.dart';
+import '../models/batch.dart';
 import '../theme.dart';
 import '../utils/calculations.dart';
+import '../widgets/brew_link.dart';
 import '../widgets/stepper_input.dart';
 
 class PitchScreen extends StatefulWidget {
-  const PitchScreen({super.key});
+  /// Brygget tallene hører til. Null gir brygget som er i bruk.
+  final String? brewId;
+
+  const PitchScreen({super.key, this.brewId});
+
+  /// Gjærceller i millioner per ml og °P.
+  static const rates = {'ale': 0.75, 'lager': 1.5, 'kveik': 0.35};
+  static const labels = {
+    'ale': 'Ale',
+    'lager': 'Lager',
+    'kveik': 'Kveik',
+  };
 
   @override
   State<PitchScreen> createState() => _PitchScreenState();
 }
 
-class _PitchScreenState extends State<PitchScreen> {
+class _PitchScreenState extends State<PitchScreen>
+    with BrewLinked {
+  @override
+  String? get requestedBrewId => widget.brewId;
+
+  @override
+  void readBrew(Batch b) {
+    _og = b.og.clamp(1.020, 1.120);
+    _volumeL = (b.volumeL ?? _volumeL).clamp(5, 200);
+    if (PitchScreen.rates.containsKey(b.yeastType)) _yeastType = b.yeastType!;
+  }
+
+  @override
+  Batch writeBrew(Batch b) => b.copyWith(
+        // Et OG utenfor området her skal ikke rettes inn uten at noen ba om det
+        og: _og == b.og.clamp(1.020, 1.120) ? null : _og,
+        volumeL: _volumeL,
+        yeastType: _yeastType,
+      );
+
   double _og = 1.050;
   double _volumeL = 20.0;
   String _yeastType = 'ale';
 
-  static const _rates = {'ale': 0.75, 'lager': 1.5, 'kveik': 0.35};
-  static const _labels = {
-    'ale': 'Ale',
-    'lager': 'Lager',
-    'kveik': 'Kveik',
-  };
   static const _sublabels = {
-    'ale': '0.75M/mL/°P',
-    'lager': '1.5M/mL/°P',
-    'kveik': '0.35M/mL/°P',
+    'ale': '0.75 mill./ml/°P',
+    'lager': '1.5 mill./ml/°P',
+    'kveik': '0.35 mill./ml/°P',
   };
 
   double get _cells =>
-      pitchCellsBillions(_og, _volumeL, pitchRate: _rates[_yeastType]!);
+      pitchCellsBillions(_og, _volumeL, pitchRate: PitchScreen.rates[_yeastType]!);
 
   @override
   Widget build(BuildContext context) {
@@ -36,13 +62,14 @@ class _PitchScreenState extends State<PitchScreen> {
     final dryPacks = (cells / 200).ceil(); // ~200B per 11g pakke
     final liquidPacks = (cells / 100).ceil(); // ~100B per fersk pakke
 
-    return Scaffold(
+    return brewGuard(Scaffold(
+      bottomNavigationBar: brewBar(),
       appBar: AppBar(
-        title: const Text('Gjær-pitch rate'),
+        title: const Text('Gjærmengde'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {
+            onPressed: () => resetValues(() {
               _og = 1.050;
               _volumeL = 20.0;
               _yeastType = 'ale';
@@ -57,13 +84,13 @@ class _PitchScreenState extends State<PitchScreen> {
           children: [
             _YeastTypeToggle(
               selected: _yeastType,
-              labels: _labels,
+              labels: PitchScreen.labels,
               sublabels: _sublabels,
               onChanged: (v) => setState(() => _yeastType = v),
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'ORIGINAL GRAVITY (OG)',
+              label: 'OG (før gjæring)',
               value: _og,
               step: 0.001,
               min: 1.020,
@@ -75,7 +102,7 @@ class _PitchScreenState extends State<PitchScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHVOLUM',
+              label: 'VOLUM',
               value: _volumeL,
               step: 1.0,
               min: 5.0,
@@ -98,7 +125,7 @@ class _PitchScreenState extends State<PitchScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -238,7 +265,7 @@ class _PitchResult extends StatelessWidget {
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Kveik tåler underpitching godt. Mange bruker kun ¼–1 teskje tørr kveik.',
+                      'Kveik klarer seg med lite gjær. Mange bruker bare ¼–1 teskje tørr kveik.',
                       style: TextStyle(color: Colors.white54, fontSize: 11),
                     ),
                   ),
@@ -363,7 +390,7 @@ class _PitchInfoState extends State<_PitchInfo> {
                     size: 13, color: Colors.white38),
                 const SizedBox(width: 8),
                 const Expanded(
-                  child: Text('Pitch rate — referanseverdier',
+                  child: Text('Vanlige gjærmengder',
                       style:
                           TextStyle(color: Colors.white38, fontSize: 12)),
                 ),
@@ -386,10 +413,10 @@ class _PitchInfoState extends State<_PitchInfo> {
                   ),
                   child: const Column(
                     children: [
-                      _InfoRow('Ale (normal)', '0.75M/mL/°P'),
-                      _InfoRow('Ale (høy OG / understressing)', '1.0M/mL/°P'),
-                      _InfoRow('Lager', '1.5M/mL/°P'),
-                      _InfoRow('Kveik', '0.25–0.75M/mL/°P'),
+                      _InfoRow('Ale (normal)', '0.75 mill./ml/°P'),
+                      _InfoRow('Ale (høy OG)', '1.0 mill./ml/°P'),
+                      _InfoRow('Lager', '1.5 mill./ml/°P'),
+                      _InfoRow('Kveik', '0.25–0.75 mill./ml/°P'),
                       _InfoRow('Tørrgjær 11g pose', '~200 mrd. celler'),
                       _InfoRow('Flytende gjær (fersk)', '~100 mrd. celler'),
                     ],

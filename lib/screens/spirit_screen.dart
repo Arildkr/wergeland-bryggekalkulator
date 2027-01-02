@@ -83,7 +83,7 @@ class _SpiritScreenState extends State<SpiritScreen> {
             ),
             const SizedBox(height: 16),
             StepperInput(
-              label: 'BATCHVOLUM (før tilsetning)',
+              label: 'VOLUM (før tilsetning)',
               value: _batchL,
               step: 1.0,
               min: 1.0,

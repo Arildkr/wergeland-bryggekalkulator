@@ -1,13 +1,15 @@
 name: kalkulator
 description: "Wergeland bryggekalkulator"
 publish_to: 'none'
-version: 1.1.4+8
+version: 1.2.0+9
 
 environment:
   sdk: ^3.11.4
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.8
   provider: ^6.1.2

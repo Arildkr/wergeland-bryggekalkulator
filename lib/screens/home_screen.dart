@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/batch.dart';
+import '../providers/batch_provider.dart';
 import '../theme.dart';
 import '../widgets/calc_card.dart';
 import 'abv_screen.dart';
+import 'batch_screen.dart';
+import 'brew_screen.dart';
 import 'water_screen.dart';
 import 'sugar_screen.dart';
 import 'spirit_screen.dart';
@@ -17,6 +22,7 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final brew = context.watch<BatchProvider>().active;
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -67,18 +73,41 @@ class HomeScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                _Section('BRYGGING'),
+                _Section('BRYGGET DITT'),
+                if (brew == null)
+                  CalcCard(
+                    title: 'Nytt brygg',
+                    subtitle:
+                        'Tallene følger med til kalkulatorene, timeren og loggen',
+                    icon: Icons.add,
+                    iconColor: AppTheme.amber,
+                    onTap: () => newBrew(context),
+                  )
+                else
+                  CalcCard(
+                    title: brew.name,
+                    subtitle: [
+                      phaseName(brew),
+                      if (brew.volumeL != null)
+                        '${formatNumber(brew.volumeL!)} L',
+                      'OG ${brew.og.toStringAsFixed(3)}',
+                    ].join(' · '),
+                    icon: Icons.sports_bar_outlined,
+                    iconColor: AppTheme.amber,
+                    onTap: () => openBrew(context, brew.id),
+                  ),
+                _Section('KALKULATORER'),
                 CalcCard(
-                  title: 'ABV kalkulator',
+                  title: 'ABV-kalkulator',
                   subtitle:
-                      'Alkoholprosent fra OG og FG — med refraktometer-støtte',
+                      'Alkoholprosent fra OG og FG — også med refraktometer',
                   icon: Icons.percent,
                   iconColor: AppTheme.amber,
                   onTap: () => _push(context, const AbvScreen()),
                 ),
                 const SizedBox(height: 10),
                 CalcCard(
-                  title: 'Meskevann & skyllevann',
+                  title: 'Meskevann og skyllevann',
                   subtitle: 'Beregn vannmengder til bryggingen',
                   icon: Icons.water_drop_outlined,
                   iconColor: Color(0xFF4FC3F7),
@@ -87,7 +116,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 CalcCard(
                   title: 'Karbonering',
-                  subtitle: 'Trykk-karbonering · Sukkerpriming per batch/flaske',
+                  subtitle: 'Trykk på fat · Sukker på flaske',
                   icon: Icons.bubble_chart_outlined,
                   iconColor: Color(0xFF80DEEA),
                   onTap: () => _push(context, const CarbonationScreen()),
@@ -102,7 +131,7 @@ class HomeScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 CalcCard(
-                  title: 'Gjær-pitch rate',
+                  title: 'Gjærmengde',
                   subtitle: 'Nødvendige gjærceller · Ale · Lager · Kveik',
                   icon: Icons.bubble_chart_outlined,
                   iconColor: Color(0xFFFFB74D),
@@ -134,9 +163,9 @@ class HomeScreen extends StatelessWidget {
                 ),
                 _Section('NØDHJELP'),
                 CalcCard(
-                  title: 'Nødhjelp-kalkulatorer',
+                  title: 'Nødhjelp',
                   subtitle:
-                      'Vørter-justering · Strike water · Hydrometer-temp',
+                      'For lav OG · Strikevann · Hydrometer i varm vørter',
                   icon: Icons.bolt,
                   iconColor: Color(0xFFFF8A65),
                   onTap: () => _push(context, const EmergencyScreen()),
@@ -144,7 +173,7 @@ class HomeScreen extends StatelessWidget {
                 _Section('VERKTØY'),
                 CalcCard(
                   title: 'Enhetskonverterer',
-                  subtitle: 'Volum · Vekt · Temperatur — Metric ↔ Imperial',
+                  subtitle: 'Volum · Vekt · Temperatur til og fra amerikanske mål',
                   icon: Icons.swap_horiz,
                   iconColor: Color(0xFF81C784),
                   onTap: () => _push(context, const ConverterScreen()),
